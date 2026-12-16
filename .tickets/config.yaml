@@ -1,0 +1,22 @@
+prefix: tk
+linear:
+  team_id: null
+  project_id: null
+  last_sync: null
+  id_mode: hash
+  hash_length: 6
+  priority_map: {}
+  state_map: {}
+  label_type_map: {}
+github: null
+workflow:
+  worktree_base: ../wt
+  auto_cd: false
+hooks: {}
+llm:
+  provider: llm
+  model: null
+  temperature: null
+  max_tokens: null
+  system_prompt: null
+  custom_args: null
