@@ -39,12 +39,17 @@ Requires Python 3 (standard library only). Terminal at least 78x22, UTF-8, 256 c
 
 The scene is drawn as a 16:9 viewport anchored top-left (cells are ~1:2, so 32:9 in cells, up to 128x36).
 
-Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `q` to quit.
+Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `b` to open/close the shop, `q` to quit.
 
 Debug speed: `+`/`-` (or `]`/`[`) step the sim speed through ×0.5 … ×32, `0` resets to ×1. The current multiplier shows in the footer.
 
 Power-ups: rock hit speed, strength (fewer hits per stone, then more stones per break), legs (walk speed), carry capacity.
 Each filled hole is followed by a bigger one (alternately wider and deeper).
 
+Coins: every stone that lands in the hole earns 1 coin, shown as `Coins Nc` in the stats row.
+Shop (`b`, sim keeps running; `1`-`2` or ↑/↓ + Enter to buy, `b`/Esc to close):
+- Build a house: 25c, ×1.5 each. Each house lets you have one more guy. Purchases go to the side whose guys earned the coins (the left side for now); houses sit on a background hill behind it.
+- Buy a guy: 50c, ×2 each. Needs a free house (the first guy needs none).
+
 Layout: the hole is centred and grows evenly both ways. A rock and stone pile sit on each side as mirror images.
-The two sides are isolated in this iteration: the guy works the left side only, and the right rock and pile are idle.
+The two sides are isolated in this iteration: all guys work the left side (sharing its rock and pile), and the right rock and pile are idle.

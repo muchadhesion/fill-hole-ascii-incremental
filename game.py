@@ -4,13 +4,15 @@ Fill the Hole - a tiny side-on terminal incremental.
 
 A guy breaks stones off a rock, piles them up, carries them to a hole and
 throws them in. When the hole is full you pick a power-up and a bigger hole
-appears.
+appears. Every stone that lands in the hole earns 1 coin (c); spend coins in
+the shop on houses (each lets you have one more guy) and extra guys.
 
 Run:        python3 game.py
 Headless:   python3 game.py --demo 3000     (simulate N ticks, print last frame)
 Sprites:    python3 game.py --sprites       (print every guy frame, both facings)
 Fast:       python3 game.py --speed 8       (start with the sim sped up, for testing)
 Keys:       1-4 / arrows + Enter to choose a power-up, q to quit
+            b opens the shop: 1-2 / arrows + Enter to buy, b / Esc to close
             + / - (or ] / [) change sim speed, 0 resets to 1x (debug)
 """
 
@@ -25,16 +27,19 @@ TICK = 1.0 / FPS
 SPEEDS = [0.5, 1, 2, 4, 8, 16, 32]
 MAX_CATCHUP = 64            # most ticks simulated between two redraws
 GRAVITY = 0.6  # cells / tick^2
+PILE_ROWS = 4               # guys stop mining at about this average pile height
 
 # colour slots
 (C_DEFAULT, C_DIRT, C_STONE, C_ROCK, C_DUST, C_UI, C_TITLE,
  C_GRASS, C_HILITE, C_CLOUD, C_SPARK, C_DIM) = range(12)
 
 # Guy palettes (256-colour, 8-colour fallback): guys are palette swaps of one
-# sprite set. Each palette gets its own colour slot.
+# sprite set, coloured by the side they work (side i of Game.sides uses
+# palette i). Each palette gets its own colour slot.
 GUY_PALETTE = [(214, "YELLOW"), (45, "CYAN"), (118, "GREEN"),
                (205, "MAGENTA"), (196, "RED"), (231, "WHITE")]
 C_GUYS = list(range(C_DIM + 1, C_DIM + 1 + len(GUY_PALETTE)))
+C_WARN = C_GUYS[-1] + 1             # soft red: "can't buy" prices and reasons
 
 BRAILLE_DUST = "⠁⠂⠄⠈⠐⠠⡀⢀⠃⠘⠤⣀⠑⠊"
 BRAILLE_SPARK = "⠁⠈⠂⠐⠄⠠⡀⢀⣿⠿⢾"
@@ -112,6 +117,12 @@ ROCK_TEMPLATE = [
     "█████▓███",
 ]
 ROCK_CRACKS = [(3, 1), (4, 2), (2, 2), (6, 3), (5, 1), (6, 2)]
+
+# A house: roof rows in dirt colour, then the wall (the gap is the door).
+HOUSE_ROOF = [" ▄█▄ ", "▟███▙"]
+HOUSE_WALL = ["▐█ █▌"]
+HOUSE_W = 5
+HILL_H = 6                  # rows the background hill rises above the ground
 
 CLOUD_SHAPES = [
     ["  ▗▄▄▖   ", "▗▟████▙▄▖"],
@@ -225,8 +236,9 @@ class Particle:
 
 
 class Guy:
-    def __init__(self, x, palette=0):
+    def __init__(self, x, palette=0, slot=0):
         self.x = x
+        self.slot = slot            # which work/throw spot this guy uses
         self.color = C_GUYS[palette % len(C_GUYS)]
         self.facing = -1
         self.state = "to_rock"
@@ -255,6 +267,7 @@ class Side:
         self.pile = pile
         self.rock_damage = 0
         self.rock_flash = 0
+        self.houses = 0                          # bought in the shop for this side
         self.face_rock = out
         self.face_hole = -out
         # rock stones land in the pile columns nearest the rock
@@ -276,6 +289,7 @@ class Side:
 
 
 UPGRADES = ["speed", "strength", "legs", "carry"]
+SHOP_ITEMS = ["house", "guy"]
 
 STATUS_TEXT = {
     "to_rock": "walking back to the rock",
@@ -322,10 +336,11 @@ class Game:
         self.levels = {k: 0 for k in UPGRADES}
         self.holes_filled = 0
         self.total_stones = 0
+        self.coins = 0              # 1 per stone that settles in the hole
         self.hole_w, self.hole_d = 3, 2
         self.new_hole()
 
-        self.guy = Guy(self.left.throw_x(self.hole))
+        self.guys = [Guy(self.left.throw_x(self.hole))]
         self.stones = []
         self.particles = []
         self.clouds = [
@@ -338,7 +353,27 @@ class Game:
         self.timer = 0
         self.menu_sel = 0
 
+        # shop: each house (kept per side) lets you have one more guy
+        self.shop_open = False
+        self.shop_sel = 0
+
     # ---------------- helpers -------------------------------------------
+    @property
+    def guy(self):
+        """The first guy, whom the status line follows."""
+        return self.guys[0]
+
+    @property
+    def houses(self):
+        return sum(side.houses for side in self.sides)
+
+    @property
+    def home(self):
+        """The side whose guys earned the coins, so shop purchases go there.
+        Only the left side has guys and earns coins in this iteration; coins
+        per side are future work."""
+        return self.left
+
     @property
     def left(self):
         """The side the guy works (the sides are isolated in this iteration)."""
@@ -357,7 +392,7 @@ class Game:
     def need(self):
         """Stones still required for the hole beyond what's already on the way."""
         return (self.hole.capacity() - self.hole.total() - self.inflight(self.hole)
-                - len(self.guy.carrying))
+                - sum(len(g.carrying) for g in self.guys))
 
     def foot_row(self, x):
         for side in self.sides:
@@ -419,8 +454,52 @@ class Game:
         elif self.hole_w < self.max_width:
             self.hole_w += 1
         self.new_hole()
-        self.guy.state = "rest"
+        for g in self.guys:
+            g.state = "rest"
         self.phase = "play"
+
+    # ---------------- shop ----------------------------------------------
+    def house_cost(self):
+        return round(25 * 1.5 ** self.home.houses)
+
+    def guy_cost(self):
+        return round(50 * 2 ** (len(self.guys) - 1))
+
+    def guy_cap(self):
+        """The first guy needs no house; each house adds room for one more."""
+        return 1 + self.home.houses
+
+    def shop_options(self):
+        """[(key, name, cost, available, note)]"""
+        house, guy = self.house_cost(), self.guy_cost()
+        if len(self.guys) >= self.guy_cap():
+            guy_ok, guy_note = False, "needs a free house"
+        elif self.coins < guy:
+            guy_ok, guy_note = False, "not enough coins"
+        else:
+            guy_ok, guy_note = True, f"guys {len(self.guys)}/{self.guy_cap()}"
+        return [
+            ("house", "Build a house", house, self.coins >= house,
+             f"houses {self.home.houses}" if self.coins >= house else "not enough coins"),
+            ("guy", "Buy a guy", guy, guy_ok, guy_note),
+        ]
+
+    def buy(self, key):
+        """Spend coins on a shop item. Returns True if it was bought."""
+        opt = next(o for o in self.shop_options() if o[0] == key)
+        if not opt[3]:
+            return False
+        self.coins -= opt[2]
+        side = self.home
+        if key == "house":
+            side.houses += 1
+        else:
+            n = len(self.guys)
+            g = Guy(side.throw_x(self.hole),
+                    palette=self.sides.index(side), slot=n)
+            g.facing = side.face_rock
+            self.guys.append(g)
+        return True
 
     # ---------------- simulation ----------------------------------------
     def tick(self):
@@ -428,7 +507,8 @@ class Game:
         self.update_clouds()
         self.update_particles()
         if self.phase == "play":
-            self.update_guy()
+            for g in self.guys:
+                self.update_guy(g)
             self.update_stones()
             for side in self.sides:
                 if side.rock_flash:
@@ -436,9 +516,11 @@ class Game:
             if self.hole.total() >= self.hole.capacity() and not self.inflight(self.hole):
                 self.phase = "celebrate"
                 self.timer = 3 * FPS
-                self.guy.state = "cheer"
+                for g in self.guys:
+                    g.state = "cheer"
         elif self.phase == "celebrate":
-            self.guy.pose = "cheer" if self.tick_count % 2 else "idle"
+            for g in self.guys:
+                g.pose = "cheer" if (self.tick_count + g.slot) % 2 else "idle"
             for _ in range(3):
                 x = self.rng.uniform(self.hole.x0, self.hole.x1 + 1)
                 self.particles.append(Particle(
@@ -449,6 +531,7 @@ class Game:
             if self.timer <= 0:
                 self.phase = "menu"
                 self.menu_sel = 0
+                self.shop_open = False      # the power-up menu takes over
 
     def update_clouds(self):
         for c in self.clouds:
@@ -489,11 +572,30 @@ class Game:
                     self.stones.remove(s)
                     if stack is self.hole:
                         self.total_stones += 1
+                        self.coins += 1
+                        self.particles.append(Particle(
+                            x, self.ground_y - 1, 0, -0.5, 4, "c", C_SPARK,
+                            gravity=0.05))
                 else:
                     s.x, s.y = n, stack.top_row(n)
 
-    def walk_to(self, target, carrying=False):
-        g = self.guy
+    # Extra guys stand a little to either side of the first one: mining spots
+    # alternate 0, +1, -1, +2, -2 (towards / away from the hole), throwing
+    # spots step back from the hole edge.
+    SLOT_DX = [0, 1, -1, 2, -2]
+
+    def work_spot(self, side, g):
+        """Guy g's body column when mining `side`'s rock."""
+        x = side.work_x - side.out * self.SLOT_DX[g.slot % len(self.SLOT_DX)]
+        # keep the guy between the rock (pick in reach) and the pile
+        d = max(3, min(6, (x - side.rock_inner) * -side.out))
+        return side.rock_inner - side.out * d
+
+    def throw_spot(self, side, g):
+        """Guy g's body column when throwing into the hole from `side`."""
+        return side.throw_x(self.hole) + side.out * min(g.slot, 3)
+
+    def walk_to(self, g, target, carrying=False):
         if g.x != target:
             g.facing = 1 if target > g.x else -1
         g.walk_acc += self.walk_speed
@@ -521,43 +623,44 @@ class Game:
                             side.pile.top_row(tx), self.rng.randint(4, 6), side.pile)
             self.dust(sx, self.ground_y - 4, n=5, spread=1.0)
 
-    def should_collect(self):
+    def should_collect(self, g):
         n = self.need()
         return n > 0 and self.left.pile.total() >= min(self.carry, n)
 
-    def nearest_pile_column(self, side):
-        g = self.guy
+    def nearest_pile_column(self, g, side):
         cols = [c for c in side.pile.cols if side.pile.height(c) > 0]
         if not cols:
             return None
         return min(cols, key=lambda c: (abs(c - g.x), -c))
 
-    def next_after_throw(self):
-        g = self.guy
+    def next_after_throw(self, g):
         if self.need() <= 0:
             g.state = "rest"
-        elif self.should_collect():
+        elif self.should_collect(g):
             g.state = "collect"
         else:
             g.state = "to_rock"
 
-    def update_guy(self):
-        g = self.guy
+    def update_guy(self, g):
         st = g.state
         side = self.left
 
         if st == "to_rock":
-            if self.walk_to(side.work_x, carrying=bool(g.carrying)):
+            if self.walk_to(g, self.work_spot(side, g), carrying=bool(g.carrying)):
                 g.state = "swing"
                 g.facing = side.face_rock
                 g.pose = "idle"
 
         elif st == "swing":
             g.facing = side.face_rock
-            if self.should_collect():
+            if self.should_collect(g):
                 g.state = "collect"
                 return
-            if self.need() <= 0:
+            # stop mining once the pile (plus stones still flying to it) covers
+            # what the hole needs, or is as big as fits on screen: with several
+            # guys on one rock it would otherwise grow without bound
+            target = min(self.need(), side.pile.width * PILE_ROWS)
+            if side.pile.total() + self.inflight(side.pile) >= target:
                 g.state = "rest"
                 return
             g.pose = "raised"
@@ -572,9 +675,9 @@ class Game:
                 g.crouch = 0
                 g.state = "to_hole" if g.carrying else "to_rock"
                 return
-            target = self.nearest_pile_column(side)
+            target = self.nearest_pile_column(g, side)
             if g.x != target:
-                self.walk_to(target, carrying=bool(g.carrying))
+                self.walk_to(g, target, carrying=bool(g.carrying))
             elif g.crouch < 1:
                 g.crouch += 1
                 g.pose = "crouch"
@@ -584,7 +687,7 @@ class Game:
                 g.pose = "carry0"
 
         elif st == "to_hole":
-            if self.walk_to(side.throw_x(self.hole), carrying=True):
+            if self.walk_to(g, self.throw_spot(side, g), carrying=True):
                 g.state = "throw"
                 g.facing = side.face_hole
                 g.throw_phase = 0
@@ -593,7 +696,7 @@ class Game:
             g.facing = side.face_hole
             if not g.carrying:
                 g.pose = "idle"
-                self.next_after_throw()
+                self.next_after_throw(g)
             elif g.throw_phase == 0:
                 g.pose = "windup"
                 g.throw_phase = 1
@@ -611,15 +714,35 @@ class Game:
         elif st == "rest":
             g.pose = "idle"
             if self.need() > 0:
-                g.state = "collect" if self.should_collect() else "to_rock"
+                g.state = "collect" if self.should_collect(g) else "to_rock"
 
         elif st == "cheer":
             g.pose = "cheer"
 
     # ---------------- input ---------------------------------------------
     def handle_key(self, key):
-        if self.phase != "menu":
-            return
+        if self.phase == "menu":
+            self.handle_menu_key(key)
+        elif key in (ord("b"), ord("B")):
+            self.shop_open = not self.shop_open
+        elif self.shop_open:
+            self.handle_shop_key(key)
+
+    def handle_shop_key(self, key):
+        n = len(SHOP_ITEMS)
+        if ord("1") <= key < ord("1") + n:
+            self.shop_sel = key - ord("1")
+            self.buy(SHOP_ITEMS[self.shop_sel])
+        elif key in (curses.KEY_UP, ord("k"), ord("w")):
+            self.shop_sel = (self.shop_sel - 1) % n
+        elif key in (curses.KEY_DOWN, ord("j"), ord("s")):
+            self.shop_sel = (self.shop_sel + 1) % n
+        elif key in (curses.KEY_ENTER, 10, 13, ord(" ")):
+            self.buy(SHOP_ITEMS[self.shop_sel])
+        elif key == 27:                 # Esc
+            self.shop_open = False
+
+    def handle_menu_key(self, key):
         if key in (ord("1"), ord("2"), ord("3"), ord("4")):
             self.apply_upgrade(UPGRADES[key - ord("1")])
         elif key in (curses.KEY_UP, ord("k"), ord("w")):
@@ -637,6 +760,10 @@ class Game:
         # clouds
         for cx, cy, shape, _ in self.clouds:
             b.sprite(cx, cy, shape, C_CLOUD)
+
+        # background hill with each side's houses (everything else in front)
+        for side in self.sides:
+            self.render_houses(b, side)
 
         # ground with hole carved out
         for y in range(gy, self.H - 1):
@@ -676,8 +803,73 @@ class Game:
                 for i, glyph in enumerate(col):
                     b.put(x, stack.base_row - i, glyph, C_STONE)
 
-        # guy
-        g = self.guy
+        # guys (the first one drawn last, on top)
+        for g in reversed(self.guys):
+            self.render_guy(b, g)
+
+        # flying / rolling stones
+        for s in self.stones:
+            b.put(s.x, s.y, "●" if s.state == "fly" else s.glyph, C_STONE, bold=True)
+
+        # particles
+        for p in self.particles:
+            if p.y < gy or not (0 <= int(round(p.x)) < self.W):
+                b.put(p.x, p.y, p.ch, p.color)
+
+        self.render_header(b)
+        keys = " [q] quit  [b] shop "
+        b.text(1, self.H - 1, keys, C_DIM)
+        fx = 2 + len(keys)
+        foot = f"tick {self.tick_count}  ·  {FPS} FPS  ·  "
+        b.text(fx, self.H - 1, foot, C_DIM)
+        if self.speed == 1:
+            b.text(fx + len(foot), self.H - 1, "[+/-] speed", C_DIM)
+        else:
+            b.text(fx + len(foot), self.H - 1, f"×{self.speed:g} [+/-/0]", C_SPARK, bold=True)
+        if self.phase == "menu":
+            self.render_menu(b)
+        elif self.shop_open:
+            self.render_shop(b)
+        return b
+
+    def render_houses(self, b, side):
+        """A low background hill behind `side`, from the screen edge to the
+        pile's inner edge, with the side's houses in a row on its flat top.
+        Drawn only once the side has a house; a xN label counts houses that
+        don't fit. Laid out for the left side and mirrored for the right."""
+        if not side.houses:
+            return
+        gy, W = self.ground_y, self.W
+        X = (lambda c: c) if side.out < 0 else (lambda c: W - 1 - c)
+        inner = side.pile.x1 if side.out < 0 else W - 1 - side.pile.x0
+        house_h = len(HOUSE_ROOF) + len(HOUSE_WALL)
+        # keep the house tops below the header (rows 0-4)
+        hill_h = max(1, min(HILL_H, gy - 5 - house_h))
+        hill_top = gy - hill_h
+        slope = "◣" if side.out < 0 else "◢"
+        plateau_end = inner - hill_h          # last flat column (left frame)
+        for c in range(inner + 1):
+            top = hill_top + max(0, c - plateau_end)
+            for y in range(top, gy):
+                if y == top:            # grassy edge
+                    b.put(X(c), y, slope if c > plateau_end else "▓", C_GRASS)
+                else:                   # faint body, so the scene reads in front
+                    b.put(X(c), y, "░", C_DIM)
+        fit = max(0, (plateau_end - 1 + 2) // (HOUSE_W + 1))
+        shown = min(side.houses, fit)
+        top = hill_top - house_h
+        for i in range(shown):
+            c = 1 + i * (HOUSE_W + 1)           # leftmost column, left frame
+            x = X(c) if side.out < 0 else X(c + HOUSE_W - 1)
+            b.sprite(x, top, HOUSE_ROOF, C_DIRT, bold=True)
+            b.sprite(x, top + len(HOUSE_ROOF), HOUSE_WALL, C_STONE)
+        if side.houses > shown:
+            label = f"×{side.houses}"
+            c = 1 + shown * (HOUSE_W + 1) - 1   # just past the last house
+            x = X(c) if side.out < 0 else X(c + len(label) - 1)
+            b.text(x, hill_top - 2, label, C_SPARK, bold=True)
+
+    def render_guy(self, b, g):
         facing = 1 if g.facing > 0 else -1
         lines, overlays = GUY_SPRITES.get((g.pose, facing), GUY_SPRITES[("idle", facing)])
         foot = self.foot_row(g.x)
@@ -694,27 +886,6 @@ class Game:
                 row, colx = divmod(i, per_row)
                 width = min(per_row, n - row * per_row)
                 b.put(cx - width // 2 + colx, top - 1 - row, "▪", C_STONE, bold=True)
-
-        # flying / rolling stones
-        for s in self.stones:
-            b.put(s.x, s.y, "●" if s.state == "fly" else s.glyph, C_STONE, bold=True)
-
-        # particles
-        for p in self.particles:
-            if p.y < gy or not (0 <= int(round(p.x)) < self.W):
-                b.put(p.x, p.y, p.ch, p.color)
-
-        self.render_header(b)
-        b.text(1, self.H - 1, " [q] quit ", C_DIM)
-        foot = f"tick {self.tick_count}  ·  {FPS} FPS  ·  "
-        b.text(12, self.H - 1, foot, C_DIM)
-        if self.speed == 1:
-            b.text(12 + len(foot), self.H - 1, "[+/-] speed", C_DIM)
-        else:
-            b.text(12 + len(foot), self.H - 1, f"×{self.speed:g} [+/-/0]", C_SPARK, bold=True)
-        if self.phase == "menu":
-            self.render_menu(b)
-        return b
 
     def render_header(self, b):
         W = self.W
@@ -745,9 +916,10 @@ class Game:
             strength = f"{self.hits_per_stone} hits/stone"
         else:
             strength = f"{self.stones_per_break}/break"
-        stats = (f" Hit {self.hit_speed * FPS:.2f}/s │ Str {strength} │ "
+        stats = (f" Coins {self.coins}c │ Guys {len(self.guys)}/{self.guy_cap()} │ "
+                 f"Hit {self.hit_speed * FPS:.2f}/s │ Str {strength} │ "
                  f"Legs {self.walk_speed * FPS:.1f}/s │ Carry {self.carry} │ "
-                 f"Pile {'·'.join(str(s.pile.total()) for s in self.sides)} │ Placed {self.total_stones}")
+                 f"Pile {self.left.pile.total()} │ Placed {self.total_stones}")
         b.text(1, 2, stats[: W - 3], C_UI)
 
         status = STATUS_TEXT.get(self.guy.state, "")
@@ -778,6 +950,43 @@ class Game:
             line = line[: w - 2].ljust(w - 2)
             b.text(x0 + 1, y0 + 3 + i, line, C_HILITE if sel else C_DEFAULT, bold=sel)
         b.text(x0 + 2, y0 + h - 2, "1-4 or ↑/↓ + Enter", C_DIM)
+
+    def render_shop(self, b):
+        opts = self.shop_options()
+        w = min(self.W - 4, 58)
+        h = len(opts) + 6
+        x0 = (self.W - w) // 2
+        y0 = max(5, (self.ground_y - h) // 2 + 2)
+        for y in range(y0, y0 + h):
+            b.text(x0, y, " " * w)
+        b.text(x0, y0, "╔" + "═" * (w - 2) + "╗", C_UI, bold=True)
+        for y in range(y0 + 1, y0 + h - 1):
+            b.put(x0, y, "║", C_UI, bold=True)
+            b.put(x0 + w - 1, y, "║", C_UI, bold=True)
+        b.text(x0, y0 + h - 1, "╚" + "═" * (w - 2) + "╝", C_UI, bold=True)
+        title = f" SHOP · {self.coins}c "
+        b.text(x0 + (w - len(title)) // 2, y0, title, C_TITLE, bold=True)
+        b.text(x0 + 2, y0 + 1, "Spend your coins:", C_DEFAULT)
+        b.text(x0 + 1, y0 + 2, "─" * (w - 2), C_UI)
+        for i, (key, name, cost, ok, note) in enumerate(opts):
+            sel = i == self.shop_sel
+            y = y0 + 3 + i
+            head = f" {'▶' if sel else ' '} [{i + 1}] {name:<15} "
+            price = f"{cost:>7}c"
+            if sel:     # whole row highlighted
+                line = f"{head}{price}   {note}"[: w - 2].ljust(w - 2)
+                b.text(x0 + 1, y, line, C_HILITE, bold=True)
+                continue
+            # the colours say whether it can be bought; nothing is dimmed
+            parts = [(head, C_DEFAULT, ok),
+                     (price, C_SPARK if ok else C_WARN, True),
+                     ("   " + note, C_UI if ok else C_WARN, False)]
+            x = x0 + 1
+            for text, color, bold in parts:
+                text = text[: max(0, x0 + w - 1 - x)]
+                b.text(x, y, text, color, bold=bold)
+                x += len(text)
+        b.text(x0 + 2, y0 + h - 2, "1-2 or ↑/↓ + Enter · b close", C_UI)
 
 
 # --------------------------------------------------------------------------
@@ -824,6 +1033,7 @@ def init_colors():
         C_CLOUD:  (255 if rich else curses.COLOR_WHITE, bg),
         C_SPARK:  (220 if rich else curses.COLOR_YELLOW, bg),
         C_DIM:    (240 if rich else curses.COLOR_WHITE, bg),
+        C_WARN:   (203 if rich else curses.COLOR_RED, bg),
     }
     for slot, (c256, c8) in zip(C_GUYS, GUY_PALETTE):
         spec[slot] = (c256 if rich else getattr(curses, "COLOR_" + c8), bg)
@@ -929,14 +1139,23 @@ def show_sprites():
 
 
 def demo(ticks):
-    """Headless run: simulate, auto-pick upgrades, print the final frame."""
+    """Headless run: simulate, auto-pick upgrades and shop buys, print the
+    final frame."""
     game = Game(*fit_16_9(MAX_W, 24), seed=1)
+    spent = 0
     for _ in range(ticks):
         game.tick()
         if game.phase == "menu":
             game.apply_upgrade(UPGRADES[game.holes_filled % len(UPGRADES)])
+        # buy greedily: a guy when there's room, otherwise a house
+        for key in SHOP_ITEMS[::-1]:
+            cost = dict((o[0], o[2]) for o in game.shop_options())[key]
+            if game.buy(key):
+                spent += cost
+                break
     print("\n".join(game.render().lines()))
-    print(f"\nholes filled: {game.holes_filled}  stones placed: {game.total_stones}")
+    print(f"\nholes filled: {game.holes_filled}  stones placed: {game.total_stones}  "
+          f"coins: {game.coins}c (spent {spent}c)  houses: {game.houses}  guys: {len(game.guys)}")
 
 
 if __name__ == "__main__":
