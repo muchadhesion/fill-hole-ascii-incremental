@@ -35,10 +35,13 @@ Requires Python 3 (standard library only). Terminal at least 78x22, UTF-8, 256 c
     python3 game.py             # play
     python3 game.py --demo 3000 # headless: simulate 3000 ticks and print the final frame
     python3 game.py --sprites   # print every guy animation frame, facing both ways
+    python3 game.py --speed 8   # debug: start with the simulation sped up 8x
 
 The scene is drawn as a 16:9 viewport anchored top-left (cells are ~1:2, so 32:9 in cells, up to 128x36).
 
 Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `q` to quit.
+
+Debug speed: `+`/`-` (or `]`/`[`) step the sim speed through ×0.5 … ×32, `0` resets to ×1. The current multiplier shows in the footer.
 
 Power-ups: rock hit speed, strength (fewer hits per stone, then more stones per break), legs (walk speed), carry capacity.
 Each filled hole is followed by a bigger one (alternately wider and deeper).

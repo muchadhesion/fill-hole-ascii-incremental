@@ -9,16 +9,21 @@ appears.
 Run:        python3 game.py
 Headless:   python3 game.py --demo 3000     (simulate N ticks, print last frame)
 Sprites:    python3 game.py --sprites       (print every guy frame, both facings)
+Fast:       python3 game.py --speed 8       (start with the sim sped up, for testing)
 Keys:       1-4 / arrows + Enter to choose a power-up, q to quit
+            + / - (or ] / [) change sim speed, 0 resets to 1x (debug)
 """
 
+import argparse
 import curses
 import random
-import sys
 import time
 
 FPS = 5
 TICK = 1.0 / FPS
+# Debug sim-speed multipliers (wall-clock only; FPS stays the game's time unit)
+SPEEDS = [0.5, 1, 2, 4, 8, 16, 32]
+MAX_CATCHUP = 64            # most ticks simulated between two redraws
 GRAVITY = 0.6  # cells / tick^2
 
 # colour slots
@@ -291,6 +296,7 @@ class Game:
         self.W, self.H = W, H
         self.rng = random.Random(seed)
         self.tick_count = 0
+        self.speed = 1              # debug sim-speed multiplier (display only)
 
         # layout
         self.ground_y = max(14, H - 10)
@@ -700,7 +706,12 @@ class Game:
 
         self.render_header(b)
         b.text(1, self.H - 1, " [q] quit ", C_DIM)
-        b.text(12, self.H - 1, f"tick {self.tick_count}  ·  {FPS} FPS", C_DIM)
+        foot = f"tick {self.tick_count}  ·  {FPS} FPS  ·  "
+        b.text(12, self.H - 1, foot, C_DIM)
+        if self.speed == 1:
+            b.text(12 + len(foot), self.H - 1, "[+/-] speed", C_DIM)
+        else:
+            b.text(12 + len(foot), self.H - 1, f"×{self.speed:g} [+/-/0]", C_SPARK, bold=True)
         if self.phase == "menu":
             self.render_menu(b)
         return b
@@ -834,7 +845,7 @@ def draw(stdscr, buf):
                 pass  # writing the bottom-right cell raises; harmless
 
 
-def run(stdscr):
+def run(stdscr, speed=1):
     curses.curs_set(0)
     stdscr.nodelay(True)
     stdscr.keypad(True)
@@ -854,21 +865,39 @@ def run(stdscr):
 
     gw, gh = fit_16_9(W, H)
     game = Game(gw, gh)
+    speed_i = min(range(len(SPEEDS)), key=lambda i: abs(SPEEDS[i] - speed))
+    game.speed = SPEEDS[speed_i]
     next_tick = time.monotonic()
     while True:
         key = stdscr.getch()
         while key != -1:
             if key in (ord("q"), ord("Q")):
                 return
-            game.handle_key(key)
+            new_i = speed_i
+            if key in (ord("+"), ord("="), ord("]")):
+                new_i = min(len(SPEEDS) - 1, speed_i + 1)
+            elif key in (ord("-"), ord("_"), ord("[")):
+                new_i = max(0, speed_i - 1)
+            elif key == ord("0"):
+                new_i = SPEEDS.index(1)
+            else:
+                game.handle_key(key)
+            if new_i != speed_i:
+                speed_i = new_i
+                game.speed = SPEEDS[speed_i]
+                next_tick = time.monotonic()    # apply the new rate at once
             key = stdscr.getch()
 
         now = time.monotonic()
         if now >= next_tick:
-            game.tick()
-            next_tick += TICK
+            step = TICK / SPEEDS[speed_i]
+            n = 0
+            while now >= next_tick and n < MAX_CATCHUP:
+                game.tick()
+                next_tick += step
+                n += 1
             if now - next_tick > 1:     # fell far behind (e.g. suspended)
-                next_tick = now + TICK
+                next_tick = now + step
             stdscr.erase()
             draw(stdscr, game.render())
             stdscr.refresh()
@@ -911,12 +940,20 @@ def demo(ticks):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "--sprites":
+    ap = argparse.ArgumentParser(description="Fill the Hole - terminal incremental")
+    ap.add_argument("--sprites", action="store_true",
+                    help="print every guy animation frame, both facings")
+    ap.add_argument("--demo", type=int, metavar="TICKS",
+                    help="headless: simulate TICKS ticks and print the final frame")
+    ap.add_argument("--speed", type=float, default=1, metavar="X",
+                    help=f"debug: start with sim speed X (snaps to {'/'.join(f'{s:g}' for s in SPEEDS)})")
+    args = ap.parse_args()
+    if args.sprites:
         show_sprites()
-    elif len(sys.argv) > 2 and sys.argv[1] == "--demo":
-        demo(int(sys.argv[2]))
+    elif args.demo is not None:
+        demo(args.demo)
     else:
         try:
-            curses.wrapper(run)
+            curses.wrapper(run, args.speed)
         except KeyboardInterrupt:
             pass
