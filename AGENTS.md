@@ -8,3 +8,9 @@
 - Then show `tk list` and `tk dep tree <epic>` and STOP. Do not change any code
   until the user has reviewed and approved the tickets.
 - While implementing: `tk start <id>` before a ticket, `tk resolve <id>` when done.
+- At the end of each iteration, file every known issue, limitation or
+  follow-up you are leaving behind (anything you would list as "worth noting"
+  in your summary) as its own `tk` ticket (type `bug` or `task`, usually
+  priority 3). Give each one overview, context (which ticket or epic it came
+  from), possible approaches and acceptance criteria. List the new ticket ids
+  in your summary, so nothing is left only in the chat.
