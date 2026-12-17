@@ -8,6 +8,7 @@ appears.
 
 Run:        python3 game.py
 Headless:   python3 game.py --demo 3000     (simulate N ticks, print last frame)
+Sprites:    python3 game.py --sprites       (print every guy frame, both facings)
 Keys:       1-4 / arrows + Enter to choose a power-up, q to quit
 """
 
@@ -21,8 +22,14 @@ TICK = 1.0 / FPS
 GRAVITY = 0.6  # cells / tick^2
 
 # colour slots
-(C_DEFAULT, C_DIRT, C_STONE, C_ROCK, C_GUY, C_DUST, C_UI, C_TITLE,
- C_GRASS, C_HILITE, C_CLOUD, C_SPARK, C_DIM) = range(13)
+(C_DEFAULT, C_DIRT, C_STONE, C_ROCK, C_DUST, C_UI, C_TITLE,
+ C_GRASS, C_HILITE, C_CLOUD, C_SPARK, C_DIM) = range(12)
+
+# Guy palettes (256-colour, 8-colour fallback): guys are palette swaps of one
+# sprite set. Each palette gets its own colour slot.
+GUY_PALETTE = [(214, "YELLOW"), (45, "CYAN"), (118, "GREEN"),
+               (205, "MAGENTA"), (196, "RED"), (231, "WHITE")]
+C_GUYS = list(range(C_DIM + 1, C_DIM + 1 + len(GUY_PALETTE)))
 
 BRAILLE_DUST = "⠁⠂⠄⠈⠐⠠⡀⢀⠃⠘⠤⣀⠑⠊"
 BRAILLE_SPARK = "⠁⠈⠂⠐⠄⠠⡀⢀⣿⠿⢾"
@@ -32,21 +39,60 @@ EIGHTHS = " ▏▎▍▌▋▊▉█"
 # --------------------------------------------------------------------------
 # Sprites. All defined facing right; the "body" column is index 1.
 # --------------------------------------------------------------------------
-_MIRROR = str.maketrans("╱╲┐┌╮╭┓┏┘└╯╰▗▖▟▙▐▌▘▝", "╲╱┌┐╭╮┏┓└┘╰╯▖▗▙▟▌▐▝▘")
+_MIRROR = str.maketrans("╱╲┐┌╮╭┓┏┘└╯╰▗▖▟▙▐▌▘▝╸╺", "╲╱┌┐╭╮┏┓└┘╰╯▖▗▙▟▌▐▝▘╺╸")
 
-SPRITES = {
-    "idle":    [" ● ", "╱█╲", "╱ ╲"],
-    "walk0":   [" ● ", "╱█╲", "╱ ╲"],
-    "walk1":   [" ● ", "╱█╲", " ┃ "],
-    "carry0":  [" ● ", "╲█╱", "╱ ╲"],
-    "carry1":  [" ● ", "╲█╱", " ┃ "],
-    "raised":  [" ● ┏", " █╱ ", "╱ ╲ "],
-    "struck":  [" ●   ", " █━━┓", "╱ ╲ ┃"],
-    "crouch":  ["   ", " ● ", "╱█╲"],
-    "windup":  ["▪● ", "╲█╲", "╱ ╲"],
-    "release": [" ● ", "╱█━", "╱ ╲"],
-    "cheer":   ["╲●╱", " █ ", "╱ ╲"],
+# Guy frames are pixel art: 4 rows x 6 px, encoded 2x2 px per cell into
+# quadrant blocks, so the sprite is 3 cells wide and 2 rows high. Pixel rows:
+#   0 hands / carried load   1 head   2 torso + arms   3 legs
+# Overlays are extra glyphs (the pick) at (cell dx, row dy) from the sprite's
+# top-left; they may sit outside the 3x2 box. Guys differ only by palette.
+GUY_FRAMES = {
+    "idle":    (["......", "..##..", ".####.", ".#..#."], {}),
+    "walk0":   (["......", "..##..", ".####.", "#....#"], {}),
+    "walk1":   (["......", "..##..", ".####.", "..##.."], {}),
+    "carry0":  ([".#..#.", ".####.", "..##..", "#....#"], {}),
+    "carry1":  ([".#..#.", ".####.", "..##..", "..##.."], {}),
+    "raised":  (["##....", ".###..", "..##..", ".#..#."], {(-1, -1): "┏", (0, -1): "╸"}),
+    "struck":  (["......", "..####", "..##..", ".#..#."], {(3, 0): "━", (4, 0): "┓", (4, 1): "┃"}),
+    "crouch":  (["......", "......", "..##..", ".####."], {}),
+    "windup":  (["##....", "..##..", "..##..", ".#..#."], {}),
+    "release": (["......", "..##..", "..####", ".#..#."], {}),
+    "cheer":   (["#....#", ".####.", "..##..", ".#..#."], {}),
 }
+GUY_W = 3       # cells
+GUY_BODY = 1    # body column within the sprite
+
+_QUAD = {(0, 0, 0, 0): " ", (1, 0, 0, 0): "▘", (0, 1, 0, 0): "▝", (0, 0, 1, 0): "▖",
+         (0, 0, 0, 1): "▗", (1, 1, 0, 0): "▀", (0, 0, 1, 1): "▄", (1, 0, 1, 0): "▌",
+         (0, 1, 0, 1): "▐", (1, 0, 0, 1): "▚", (0, 1, 1, 0): "▞", (1, 1, 1, 0): "▛",
+         (1, 1, 0, 1): "▜", (1, 0, 1, 1): "▙", (0, 1, 1, 1): "▟", (1, 1, 1, 1): "█"}
+
+
+def quad_encode(rows):
+    """Pixel rows ('#' set) -> text lines, 2x2 pixels per quadrant-block cell."""
+    w = max(len(r) for r in rows)
+    w += w % 2
+    rows = [r.ljust(w, ".") for r in rows]
+    if len(rows) % 2:
+        rows.append("." * w)
+    px = lambda y, x: int(rows[y][x] == "#")
+    return ["".join(_QUAD[(px(y, x), px(y, x + 1), px(y + 1, x), px(y + 1, x + 1))]
+                    for x in range(0, w, 2))
+            for y in range(0, len(rows), 2)]
+
+
+def _build_guy_sprites():
+    """(frame, facing) -> (lines, overlays). Facing left flips the pixels."""
+    out = {}
+    for name, (rows, over) in GUY_FRAMES.items():
+        out[(name, 1)] = (quad_encode(rows), dict(over))
+        out[(name, -1)] = (quad_encode([r[::-1] for r in rows]),
+                           {(GUY_W - 1 - dx, dy): ch.translate(_MIRROR)
+                            for (dx, dy), ch in over.items()})
+    return out
+
+
+GUY_SPRITES = _build_guy_sprites()
 
 
 def mirrored(lines):
@@ -174,8 +220,9 @@ class Particle:
 
 
 class Guy:
-    def __init__(self, x):
+    def __init__(self, x, palette=0):
         self.x = x
+        self.color = C_GUYS[palette % len(C_GUYS)]
         self.facing = -1
         self.state = "to_rock"
         self.pose = "idle"
@@ -625,20 +672,22 @@ class Game:
 
         # guy
         g = self.guy
-        lines = SPRITES.get(g.pose, SPRITES["idle"])
-        body = 1
-        if g.facing < 0:
-            lines = mirrored(lines)
-            body = len(lines[0]) - 2
+        facing = 1 if g.facing > 0 else -1
+        lines, overlays = GUY_SPRITES.get((g.pose, facing), GUY_SPRITES[("idle", facing)])
         foot = self.foot_row(g.x)
-        b.sprite(g.x - body, foot - len(lines) + 1, lines, C_GUY, bold=True)
+        left, top = g.x - GUY_BODY, foot - len(lines) + 1
+        b.sprite(left, top, lines, g.color, bold=True)
+        for (dx, dy), ch in overlays.items():
+            b.put(left + dx, top + dy, ch, C_ROCK, bold=True)
         if g.carrying and g.pose.startswith(("carry", "crouch", "windup", "idle")):
+            # load sits in the row above the sprite; on windup it swings back
+            cx = g.x - facing if g.pose == "windup" else g.x
             n = len(g.carrying)
             per_row = 3
             for i in range(n):
                 row, colx = divmod(i, per_row)
                 width = min(per_row, n - row * per_row)
-                b.put(g.x - width // 2 + colx, foot - 3 - row, "▪", C_STONE, bold=True)
+                b.put(cx - width // 2 + colx, top - 1 - row, "▪", C_STONE, bold=True)
 
         # flying / rolling stones
         for s in self.stones:
@@ -738,7 +787,6 @@ def init_colors():
         C_DIRT:   (130 if rich else curses.COLOR_YELLOW, bg),
         C_STONE:  (252 if rich else curses.COLOR_WHITE, bg),
         C_ROCK:   (244 if rich else curses.COLOR_WHITE, bg),
-        C_GUY:    (214 if rich else curses.COLOR_CYAN, bg),
         C_DUST:   (250 if rich else curses.COLOR_WHITE, bg),
         C_UI:     (39 if rich else curses.COLOR_BLUE, bg),
         C_TITLE:  (213 if rich else curses.COLOR_MAGENTA, bg),
@@ -748,6 +796,8 @@ def init_colors():
         C_SPARK:  (220 if rich else curses.COLOR_YELLOW, bg),
         C_DIM:    (240 if rich else curses.COLOR_WHITE, bg),
     }
+    for slot, (c256, c8) in zip(C_GUYS, GUY_PALETTE):
+        spec[slot] = (c256 if rich else getattr(curses, "COLOR_" + c8), bg)
     for pair, (fg, bgc) in spec.items():
         curses.init_pair(pair, fg, bgc)
 
@@ -806,6 +856,30 @@ def run(stdscr):
         time.sleep(0.01)
 
 
+def show_sprites():
+    """Print every guy frame, facing right then left, for reviewing art."""
+    names = list(GUY_FRAMES)
+    colw, pad = 9, 2
+    for facing, label in ((1, "facing right"), (-1, "facing left")):
+        print(label)
+        print("".join(n[:colw - 1].ljust(colw) for n in names))
+        grids = []
+        for n in names:
+            lines, over = GUY_SPRITES[(n, facing)]
+            # 1 row above the sprite and `pad` columns either side for overlays
+            canvas = [[" "] * colw for _ in range(4)]
+            for dy, line in enumerate(lines):
+                for dx, ch in enumerate(line):
+                    canvas[1 + dy][pad + dx] = ch
+            for (dx, dy), ch in over.items():
+                if 0 <= 1 + dy < 4 and 0 <= pad + dx < colw:
+                    canvas[1 + dy][pad + dx] = ch
+            grids.append(canvas)
+        for r in range(4):
+            print("".join("".join(g[r]) for g in grids).rstrip())
+        print()
+
+
 def demo(ticks):
     """Headless run: simulate, auto-pick upgrades, print the final frame."""
     game = Game(80, 24, seed=1)
@@ -818,7 +892,9 @@ def demo(ticks):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[1] == "--demo":
+    if len(sys.argv) > 1 and sys.argv[1] == "--sprites":
+        show_sprites()
+    elif len(sys.argv) > 2 and sys.argv[1] == "--demo":
         demo(int(sys.argv[2]))
     else:
         try:

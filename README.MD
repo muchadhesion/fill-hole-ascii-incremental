@@ -34,6 +34,7 @@ Requires Python 3 (standard library only). Terminal at least 64x22, UTF-8, 256 c
 
     python3 game.py             # play
     python3 game.py --demo 3000 # headless: simulate 3000 ticks and print the final frame
+    python3 game.py --sprites   # print every guy animation frame, facing both ways
 
 Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `q` to quit.
 
