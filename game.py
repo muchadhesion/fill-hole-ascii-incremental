@@ -772,7 +772,25 @@ class Game:
 # --------------------------------------------------------------------------
 # curses front-end
 # --------------------------------------------------------------------------
-MIN_W, MIN_H = 64, 22
+# The scene is always 16:9 on screen. Terminal cells are about twice as tall
+# as they are wide, so 16:9 in pixels is 32:9 in cells.
+ASPECT = 16 / 9
+CELL_ASPECT = 2.0                  # cell height / cell width
+MAX_W = 128
+
+
+def fit_16_9(term_w, term_h):
+    """Largest 16:9 (on-screen) viewport, in cells, that fits the terminal."""
+    ratio = ASPECT * CELL_ASPECT
+    w = min(term_w, MAX_W)
+    h = min(term_h, round(w / ratio))
+    if round(h * ratio) > w:
+        h -= 1
+    return round(h * ratio), h
+
+
+MIN_H = 22
+MIN_W = round(MIN_H * ASPECT * CELL_ASPECT)   # 78
 
 
 def init_colors():
@@ -834,7 +852,8 @@ def run(stdscr):
         time.sleep(0.2)
         H, W = stdscr.getmaxyx()
 
-    game = Game(min(W, 100), H)
+    gw, gh = fit_16_9(W, H)
+    game = Game(gw, gh)
     next_tick = time.monotonic()
     while True:
         key = stdscr.getch()
@@ -882,7 +901,7 @@ def show_sprites():
 
 def demo(ticks):
     """Headless run: simulate, auto-pick upgrades, print the final frame."""
-    game = Game(80, 24, seed=1)
+    game = Game(*fit_16_9(MAX_W, 24), seed=1)
     for _ in range(ticks):
         game.tick()
         if game.phase == "menu":

@@ -30,11 +30,13 @@ Unicode braille patterns
 Blocks and geometric shapes: quadrants, vertical bars, horizontal fill
 
 # Running
-Requires Python 3 (standard library only). Terminal at least 64x22, UTF-8, 256 colours recommended.
+Requires Python 3 (standard library only). Terminal at least 78x22, UTF-8, 256 colours recommended.
 
     python3 game.py             # play
     python3 game.py --demo 3000 # headless: simulate 3000 ticks and print the final frame
     python3 game.py --sprites   # print every guy animation frame, facing both ways
+
+The scene is drawn as a 16:9 viewport anchored top-left (cells are ~1:2, so 32:9 in cells, up to 128x36).
 
 Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `q` to quit.
 
