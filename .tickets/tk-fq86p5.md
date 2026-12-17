@@ -1,5 +1,5 @@
 ---
-status: open
+status: closed
 deps: []
 links: []
 type: bug
