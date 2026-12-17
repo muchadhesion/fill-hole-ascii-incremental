@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# tk-clear-closed: permanently delete every closed (and tombstoned) tk ticket so
+# `tk board` starts the next iteration with an empty Done column.
+#
+# `tk delete` without --force only marks a ticket as a tombstone, and the board
+# still shows it, so this script deletes for good. Git history is the archive:
+# a closed ticket whose file has uncommitted changes is refused unless
+# --allow-uncommitted is given.
+#
+# A ticket that stays but lists a deleted ticket in its deps has that link
+# removed first (`tk dep remove`). The blocker is closed, so it no longer
+# blocks anything, and this keeps `tk validate` clean.
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/tk-clear-closed [--dry-run] [-y|--yes] [--allow-uncommitted]
+
+Permanently deletes all closed and tombstoned tickets in .tickets/.
+
+  --dry-run            Show what would be deleted and unlinked; change nothing.
+  -y, --yes            Do not ask for confirmation.
+  --allow-uncommitted  Also delete tickets whose files have uncommitted changes
+                       (those deletions cannot be recovered from git).
+  -h, --help           Show this help.
+EOF
+}
+
+dry_run=0 yes=0 allow_uncommitted=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) dry_run=1 ;;
+    -y|--yes) yes=1 ;;
+    --allow-uncommitted) allow_uncommitted=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "tk-clear-closed: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+for cmd in tk jq git; do
+  command -v "$cmd" >/dev/null || { echo "tk-clear-closed: '$cmd' not found on PATH" >&2; exit 1; }
+done
+
+# Work from the repo root so it runs from any directory.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+[[ -d .tickets ]] || { echo "tk-clear-closed: no .tickets/ in $root" >&2; exit 1; }
+
+all_json=$(tk list --all -n 0 --json --strict)
+
+# Tickets to delete: closed or tombstone.
+# (bash 3.2 on macOS: no mapfile, and empty arrays need the ${a[@]+...} guard.)
+doomed=()
+while IFS= read -r id; do doomed+=("$id"); done \
+  < <(jq -r '.[] | select(.status=="closed" or .status=="tombstone") | .id' <<<"$all_json" | sort)
+
+if [[ ${#doomed[@]} -eq 0 ]]; then
+  echo "No closed tickets. Board is already clear."
+  exit 0
+fi
+
+doomed_json=$(printf '%s\n' "${doomed[@]}" | jq -R . | jq -s .)
+
+# Links from tickets that stay to tickets being deleted: "blocked blocker" pairs.
+unlinks=()
+while IFS= read -r pair; do unlinks+=("$pair"); done < <(jq -r --argjson d "$doomed_json" '
+  .[] | select(.status!="closed" and .status!="tombstone") as $t
+  | ($t.deps // [])[] | select(. as $x | $d | index($x)) | "\($t.id) \(.)"' <<<"$all_json")
+
+# Closed tickets whose file is untracked or has uncommitted changes.
+uncommitted=()
+for id in "${doomed[@]}"; do
+  f=".tickets/$id.md"
+  if [[ -n $(git status --porcelain -- "$f") ]]; then
+    uncommitted+=("$id")
+  fi
+done
+
+echo "Tickets to delete permanently (${#doomed[@]}):"
+jq -r --argjson d "$doomed_json" '.[] | select(.id as $x | $d | index($x)) | "  \(.id)  [\(.type)] \(.title)"' <<<"$all_json"
+if [[ ${#unlinks[@]} -gt 0 ]]; then
+  echo "Dependency links to remove from tickets that stay (${#unlinks[@]}):"
+  printf '  %s\n' "${unlinks[@]/ / no longer depends on }"
+fi
+
+if [[ ${#uncommitted[@]} -gt 0 ]]; then
+  echo "Uncommitted changes in (not recoverable from git once deleted):"
+  printf '  %s\n' "${uncommitted[@]}"
+  if [[ $allow_uncommitted -eq 0 ]]; then
+    echo "tk-clear-closed: commit .tickets/ first, or pass --allow-uncommitted." >&2
+    exit 1
+  fi
+fi
+
+if [[ $dry_run -eq 1 ]]; then
+  echo "(dry run: nothing changed)"
+  exit 0
+fi
+
+if [[ $yes -eq 0 ]]; then
+  read -r -p "Delete these ${#doomed[@]} tickets? [y/N] " answer
+  [[ $answer == [yY]* ]] || { echo "Aborted."; exit 1; }
+fi
+
+failed=0
+for pair in ${unlinks[@]+"${unlinks[@]}"}; do
+  read -r blocked blocker <<<"$pair"
+  tk dep remove "$blocked" "$blocker" >/dev/null || { echo "failed: tk dep remove $blocked $blocker" >&2; failed=1; }
+done
+for id in "${doomed[@]}"; do
+  tk delete -y --force "$id" >/dev/null || { echo "failed: tk delete --force $id" >&2; failed=1; }
+done
+
+if [[ $failed -ne 0 ]]; then
+  echo "tk-clear-closed: some steps failed (see above)." >&2
+  exit 1
+fi
+echo "Deleted ${#doomed[@]} tickets, removed ${#unlinks[@]} dependency links."
+tk validate >/dev/null 2>&1 || echo "warning: tk validate reports problems; run 'tk validate'." >&2

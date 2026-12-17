@@ -14,3 +14,10 @@
   priority 3). Give each one overview, context (which ticket or epic it came
   from), possible approaches and acceptance criteria. List the new ticket ids
   in your summary, so nothing is left only in the chat.
+- Clearing the board: once an iteration's work and tickets are committed,
+  `scripts/tk-clear-closed` permanently deletes every closed ticket so
+  `tk board` starts the next iteration empty. Git history is the archive:
+  it refuses tickets with uncommitted changes (`--allow-uncommitted` overrides),
+  and removes links from open tickets to the deleted ones. Use `--dry-run` to
+  preview and `-y` to skip the prompt. Only run it when the user asks;
+  file the follow-up tickets above first, so they survive the clear.
