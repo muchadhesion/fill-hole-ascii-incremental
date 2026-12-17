@@ -10,17 +10,11 @@ Single interactive scene in realtime
 A simulation with a 5 FPS tick count.
 Basic physics for throwing stones and stacking of stones beside a rock and stacking of stones in the hole.
 
-## Milestone 1:
-A hole is presented
-A rock is nearby
-A guy hits the rock, to create a stone
-A guy picks up the stone and places it in the hole
-No user interaction - guy is an automoton that operates independently
+# Planning
+Milestones and tasks are tracked with `tk` in `.tickets/`:
 
-
-## Milestone 2:
-When the hole is filled the player can choose from a range of power ups
-- Rock hit speed
+    tk list --all     # every ticket, including closed
+    tk ready          # open work with no blockers
 
 
 # Requirements
@@ -45,3 +39,6 @@ Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `q`
 
 Power-ups: rock hit speed, strength (fewer hits per stone, then more stones per break), legs (walk speed), carry capacity.
 Each filled hole is followed by a bigger one (alternately wider and deeper).
+
+Layout: the hole is centred and grows evenly both ways. A rock and stone pile sit on each side as mirror images.
+The two sides are isolated in this iteration: the guy works the left side only, and the right rock and pile are idle.

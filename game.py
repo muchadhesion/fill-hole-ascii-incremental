@@ -32,7 +32,7 @@ EIGHTHS = " ▏▎▍▌▋▊▉█"
 # --------------------------------------------------------------------------
 # Sprites. All defined facing right; the "body" column is index 1.
 # --------------------------------------------------------------------------
-_MIRROR = str.maketrans("╱╲┐┌╮╭┓┏┘└╯╰", "╲╱┌┐╭╮┏┓└┘╰╯")
+_MIRROR = str.maketrans("╱╲┐┌╮╭┓┏┘└╯╰▗▖▟▙▐▌▘▝", "╲╱┌┐╭╮┏┓└┘╰╯▖▗▙▟▌▐▝▘")
 
 SPRITES = {
     "idle":    [" ● ", "╱█╲", "╱ ╲"],
@@ -159,10 +159,10 @@ class Stack:
 # Entities
 # --------------------------------------------------------------------------
 class Stone:
-    def __init__(self, x, y, vx, vy, ticks, tx, dest, glyph):
+    def __init__(self, x, y, vx, vy, ticks, tx, stack, glyph):
         self.x, self.y, self.vx, self.vy = x, y, vx, vy
         self.t, self.T, self.tx = 0, ticks, tx
-        self.dest = dest            # "pile" or "hole"
+        self.stack = stack          # the Stack it lands in (a pile or the hole)
         self.glyph = glyph
         self.state = "fly"          # fly -> roll -> (committed to a stack)
 
@@ -185,6 +185,42 @@ class Guy:
         self.steps = 0
         self.crouch = 0
         self.throw_phase = 0
+
+
+class Side:
+    """One side of the hole: a rock, the spot the guy mines from, and the pile
+    the broken stones land in. `out` points away from the hole: -1 is the
+    left side, +1 the right."""
+
+    ROCK_W = len(ROCK_TEMPLATE[0])
+
+    def __init__(self, out, rock_x, work_x, pile):
+        self.out = out
+        self.rock_x = rock_x                     # leftmost column of the rock
+        # the rock column facing the hole
+        self.rock_inner = rock_x + self.ROCK_W - 1 if out < 0 else rock_x
+        self.work_x = work_x                     # guy's body column when mining
+        self.pile = pile
+        self.rock_damage = 0
+        self.rock_flash = 0
+        self.face_rock = out
+        self.face_hole = -out
+        # rock stones land in the pile columns nearest the rock
+        self.near_cols = sorted(pile.cols, key=lambda c: abs(c - self.rock_inner))[:7]
+
+    def throw_x(self, hole):
+        """Guy's body column when throwing into `hole` from this side."""
+        return hole.x0 - 2 if self.out < 0 else hole.x1 + 2
+
+    def rock_contains(self, x):
+        return self.rock_x <= x < self.rock_x + self.ROCK_W
+
+    def mirror(self, W):
+        """The same side reflected about the screen centre."""
+        m = lambda x: W - 1 - x
+        p = self.pile
+        pile = Stack(m(p.x1), m(p.x0), p.base_row, max_h=p.max_h, tol=p.tol)
+        return Side(-self.out, m(self.rock_x) - (self.ROCK_W - 1), m(self.work_x), pile)
 
 
 UPGRADES = ["speed", "strength", "legs", "carry"]
@@ -212,13 +248,17 @@ class Game:
         # layout
         self.ground_y = max(14, H - 10)
         self.max_depth = max(2, H - self.ground_y - 3)
-        self.rock_x = 2
-        self.rock_right = self.rock_x + len(ROCK_TEMPLATE[0]) - 1
-        self.work_x = self.rock_right + 4        # guy's body column when mining
-        self.hole_x0 = 30
-        self.throw_x = self.hole_x0 - 2          # guy's body column when throwing
-        self.max_width = max(3, W - self.hole_x0 - 3)
-        self.pile = Stack(self.work_x + 3, self.hole_x0 - 4, self.ground_y - 1, tol=1)
+        # Left side is laid out from the screen edge inwards, the right side is
+        # its mirror image, and the hole sits centred between them. The widest
+        # hole still leaves each pile 8 columns plus a 4-column gap.
+        rock_x = 2
+        work_x = rock_x + Side.ROCK_W - 1 + 4
+        pile_x0 = work_x + 3
+        self.max_width = max(3, W - 2 * (pile_x0 + 11))
+        pile_x1 = (W - self.max_width) // 2 - 4
+        left = Side(-1, rock_x, work_x,
+                    Stack(pile_x0, pile_x1, self.ground_y - 1, tol=1))
+        self.sides = [left, left.mirror(W)]
 
         # progression / stats
         self.hit_speed = 0.25       # hits per tick
@@ -232,9 +272,7 @@ class Game:
         self.hole_w, self.hole_d = 3, 2
         self.new_hole()
 
-        self.rock_damage = 0
-        self.rock_flash = 0
-        self.guy = Guy(self.throw_x)
+        self.guy = Guy(self.left.throw_x(self.hole))
         self.stones = []
         self.particles = []
         self.clouds = [
@@ -248,26 +286,36 @@ class Game:
         self.menu_sel = 0
 
     # ---------------- helpers -------------------------------------------
+    @property
+    def left(self):
+        """The side the guy works (the sides are isolated in this iteration)."""
+        return self.sides[0]
+
     def new_hole(self):
-        self.hole = Stack(self.hole_x0, self.hole_x0 + self.hole_w - 1,
+        x0 = (self.W - self.hole_w) // 2          # centred; grows both ways
+        self.hole = Stack(x0, x0 + self.hole_w - 1,
                           self.ground_y + self.hole_d - 1, max_h=self.hole_d, tol=0)
         self.hole_pending = {x: 0 for x in self.hole.cols}
 
-    def inflight(self, dest):
-        return sum(1 for s in self.stones if s.dest == dest)
+    def inflight(self, stack):
+        """Stones flying or rolling towards `stack`."""
+        return sum(1 for s in self.stones if s.stack is stack)
 
     def need(self):
         """Stones still required for the hole beyond what's already on the way."""
-        return (self.hole.capacity() - self.hole.total() - self.inflight("hole")
+        return (self.hole.capacity() - self.hole.total() - self.inflight(self.hole)
                 - len(self.guy.carrying))
 
     def foot_row(self, x):
-        return self.pile.top_row(x) if self.pile.contains(x) else self.ground_y - 1
+        for side in self.sides:
+            if side.pile.contains(x):
+                return side.pile.top_row(x)
+        return self.ground_y - 1
 
-    def launch(self, sx, sy, tx, ty, T, dest):
+    def launch(self, sx, sy, tx, ty, T, stack):
         vx = (tx - sx) / T
         vy = (ty - sy - GRAVITY * T * (T + 1) / 2) / T
-        self.stones.append(Stone(sx, sy, vx, vy, T, tx, dest,
+        self.stones.append(Stone(sx, sy, vx, vy, T, tx, stack,
                                  self.rng.choice(STONE_GLYPHS)))
 
     def dust(self, x, y, n=4, spread=0.8, color=C_DUST):
@@ -329,9 +377,10 @@ class Game:
         if self.phase == "play":
             self.update_guy()
             self.update_stones()
-            if self.rock_flash:
-                self.rock_flash -= 1
-            if self.hole.total() >= self.hole.capacity() and not self.inflight("hole"):
+            for side in self.sides:
+                if side.rock_flash:
+                    side.rock_flash -= 1
+            if self.hole.total() >= self.hole.capacity() and not self.inflight(self.hole):
                 self.phase = "celebrate"
                 self.timer = 3 * FPS
                 self.guy.state = "cheer"
@@ -367,7 +416,7 @@ class Game:
 
     def update_stones(self):
         for s in list(self.stones):
-            stack = self.pile if s.dest == "pile" else self.hole
+            stack = s.stack
             if s.state == "fly":
                 s.t += 1
                 s.vy += GRAVITY
@@ -376,7 +425,7 @@ class Game:
                 if s.t >= s.T:
                     s.x, s.y = s.tx, stack.top_row(s.tx)
                     s.state = "roll"
-                    if s.dest == "hole":
+                    if stack is self.hole:
                         self.hole_pending[s.tx] -= 1
                     self.dust(s.x, s.y, n=2, spread=0.6)
             else:
@@ -385,7 +434,7 @@ class Game:
                 if n is None:
                     stack.add(x, s.glyph)
                     self.stones.remove(s)
-                    if s.dest == "hole":
+                    if stack is self.hole:
                         self.total_stones += 1
                 else:
                     s.x, s.y = n, stack.top_row(n)
@@ -406,25 +455,26 @@ class Game:
             return True
         return False
 
-    def hit_rock(self):
-        self.rock_damage += 1
-        self.rock_flash = 1
-        self.dust(self.rock_right + 1, self.ground_y - 2, n=4)
-        if self.rock_damage >= self.hits_per_stone:
-            self.rock_damage = 0
+    def hit_rock(self, side):
+        side.rock_damage += 1
+        side.rock_flash = 1
+        self.dust(side.rock_inner - side.out, self.ground_y - 2, n=4)
+        if side.rock_damage >= self.hits_per_stone:
+            side.rock_damage = 0
+            sx = side.rock_inner + side.out
             for _ in range(self.stones_per_break):
-                tx = self.rng.randint(self.pile.x0, min(self.pile.x1, self.pile.x0 + 6))
-                self.launch(self.rock_right - 1, self.ground_y - 4, tx,
-                            self.pile.top_row(tx), self.rng.randint(4, 6), "pile")
-            self.dust(self.rock_right - 1, self.ground_y - 4, n=5, spread=1.0)
+                tx = self.rng.choice(side.near_cols)
+                self.launch(sx, self.ground_y - 4, tx,
+                            side.pile.top_row(tx), self.rng.randint(4, 6), side.pile)
+            self.dust(sx, self.ground_y - 4, n=5, spread=1.0)
 
     def should_collect(self):
         n = self.need()
-        return n > 0 and self.pile.total() >= min(self.carry, n)
+        return n > 0 and self.left.pile.total() >= min(self.carry, n)
 
-    def nearest_pile_column(self):
+    def nearest_pile_column(self, side):
         g = self.guy
-        cols = [c for c in self.pile.cols if self.pile.height(c) > 0]
+        cols = [c for c in side.pile.cols if side.pile.height(c) > 0]
         if not cols:
             return None
         return min(cols, key=lambda c: (abs(c - g.x), -c))
@@ -441,15 +491,16 @@ class Game:
     def update_guy(self):
         g = self.guy
         st = g.state
+        side = self.left
 
         if st == "to_rock":
-            if self.walk_to(self.work_x, carrying=bool(g.carrying)):
+            if self.walk_to(side.work_x, carrying=bool(g.carrying)):
                 g.state = "swing"
-                g.facing = -1
+                g.facing = side.face_rock
                 g.pose = "idle"
 
         elif st == "swing":
-            g.facing = -1
+            g.facing = side.face_rock
             if self.should_collect():
                 g.state = "collect"
                 return
@@ -460,33 +511,33 @@ class Game:
             g.swing_acc += self.hit_speed
             while g.swing_acc >= 1:
                 g.swing_acc -= 1
-                self.hit_rock()
+                self.hit_rock(side)
                 g.pose = "struck"
 
         elif st == "collect":
-            if not (len(g.carrying) < self.carry and self.need() > 0 and self.pile.total() > 0):
+            if not (len(g.carrying) < self.carry and self.need() > 0 and side.pile.total() > 0):
                 g.crouch = 0
                 g.state = "to_hole" if g.carrying else "to_rock"
                 return
-            target = self.nearest_pile_column()
+            target = self.nearest_pile_column(side)
             if g.x != target:
                 self.walk_to(target, carrying=bool(g.carrying))
             elif g.crouch < 1:
                 g.crouch += 1
                 g.pose = "crouch"
             else:
-                g.carrying.append(self.pile.pop(target))
+                g.carrying.append(side.pile.pop(target))
                 g.crouch = 0
                 g.pose = "carry0"
 
         elif st == "to_hole":
-            if self.walk_to(self.throw_x, carrying=True):
+            if self.walk_to(side.throw_x(self.hole), carrying=True):
                 g.state = "throw"
-                g.facing = 1
+                g.facing = side.face_hole
                 g.throw_phase = 0
 
         elif st == "throw":
-            g.facing = 1
+            g.facing = side.face_hole
             if not g.carrying:
                 g.pose = "idle"
                 self.next_after_throw()
@@ -500,9 +551,9 @@ class Game:
                 tx = min(self.hole.cols, key=lambda c: (
                     self.hole.height(c) + self.hole_pending[c], self.rng.random()))
                 self.hole_pending[tx] += 1
-                sx, sy = g.x + 2, self.foot_row(g.x) - 1
+                sx, sy = g.x + 2 * g.facing, self.foot_row(g.x) - 1
                 T = max(3, round(abs(tx - sx) / 1.5))
-                self.launch(sx, sy, tx, self.hole.top_row(tx), T, "hole")
+                self.launch(sx, sy, tx, self.hole.top_row(tx), T, self.hole)
 
         elif st == "rest":
             g.pose = "idle"
@@ -545,23 +596,29 @@ class Game:
                 b.put(x, y, ch, col)
         # little grass tufts
         for x in range(0, self.W, 7):
-            if not self.hole.contains(x) and not self.pile.contains(x) \
-                    and not (self.rock_x <= x <= self.rock_right) \
-                    and min(abs(x - self.work_x), abs(x - self.throw_x)) > 2:
+            clear = not self.hole.contains(x) and all(
+                not side.pile.contains(x) and not side.rock_contains(x)
+                and min(abs(x - side.work_x), abs(x - side.throw_x(self.hole))) > 2
+                for side in self.sides)
+            if clear:
                 b.put(x, gy - 1, "⢀" if x % 2 else "⡀", C_GRASS)
 
-        # rock
-        cracks = int(len(ROCK_CRACKS) * self.rock_damage / max(1, self.hits_per_stone))
-        rock_lines = [list(r) for r in ROCK_TEMPLATE]
-        for i in range(cracks):
-            cx, cy = ROCK_CRACKS[i]
-            rock_lines[cy][cx] = "╳" if i % 2 else "░"
+        # rocks (the right one is the left one's mirror image)
         rock_top = gy - len(ROCK_TEMPLATE)
-        b.sprite(self.rock_x, rock_top, ["".join(r) for r in rock_lines],
-                 C_SPARK if self.rock_flash else C_ROCK, bold=bool(self.rock_flash))
+        for side in self.sides:
+            cracks = int(len(ROCK_CRACKS) * side.rock_damage / max(1, self.hits_per_stone))
+            rock_lines = [list(r) for r in ROCK_TEMPLATE]
+            for i in range(cracks):
+                cx, cy = ROCK_CRACKS[i]
+                rock_lines[cy][cx] = "╳" if i % 2 else "░"
+            lines = ["".join(r) for r in rock_lines]
+            if side.out > 0:
+                lines = mirrored(lines)
+            b.sprite(side.rock_x, rock_top, lines,
+                     C_SPARK if side.rock_flash else C_ROCK, bold=bool(side.rock_flash))
 
         # settled stones
-        for stack in (self.pile, self.hole):
+        for stack in [side.pile for side in self.sides] + [self.hole]:
             for x, col in stack.cols.items():
                 for i, glyph in enumerate(col):
                     b.put(x, stack.base_row - i, glyph, C_STONE)
@@ -630,7 +687,7 @@ class Game:
             strength = f"{self.stones_per_break}/break"
         stats = (f" Hit {self.hit_speed * FPS:.2f}/s │ Str {strength} │ "
                  f"Legs {self.walk_speed * FPS:.1f}/s │ Carry {self.carry} │ "
-                 f"Pile {self.pile.total()} │ Placed {self.total_stones}")
+                 f"Pile {'·'.join(str(s.pile.total()) for s in self.sides)} │ Placed {self.total_stones}")
         b.text(1, 2, stats[: W - 3], C_UI)
 
         status = STATUS_TEXT.get(self.guy.state, "")
