@@ -1,9 +1,10 @@
 # Overview
-A simpe experimental side-on 2d incremental game for a terminal. interactive simulation. No sound
+A simple experimental side-on 2d incremental game for a terminal. interactive simulation. No sound
 
-Guy breaks rocks and fills a hole. 
+Two sides race to fill one hole. The green side (left) and the blue side (right) each have a rock, a stone pile and guys who break stones off the rock and throw them into the shared hole in the middle.
+Each side has its own skills (power-ups), coins, houses, guys and shop, and starts with one guy.
 
-time-driven simulation loop that automatically drives the guy's actions
+time-driven simulation loop that automatically drives the guys' actions
 
 # presentation
 Single interactive scene in realtime
@@ -33,23 +34,40 @@ Blocks and geometric shapes: quadrants, vertical bars, horizontal fill
 Requires Python 3 (standard library only). Terminal at least 78x22, UTF-8, 256 colours recommended.
 
     python3 game.py             # play
-    python3 game.py --demo 3000 # headless: simulate 3000 ticks and print the final frame
+    python3 game.py --demo 3000 # headless: both sides auto-play 3000 ticks; prints the final frame and per-side stats
     python3 game.py --sprites   # print every guy animation frame, facing both ways
     python3 game.py --speed 8   # debug: start with the simulation sped up 8x
 
 The scene is drawn as a 16:9 viewport anchored top-left (cells are ~1:2, so 32:9 in cells, up to 128x36).
 
-Keys: `1`-`4` (or ↑/↓ + Enter) to pick a power-up when a hole is filled, `b` to open/close the shop, `q` to quit.
+Keys: one player runs both sides for now (multiplayer later), so each side has its own keys:
+
+| Action                          | Green (left)     | Blue (right)       |
+|---------------------------------|------------------|--------------------|
+| Open / close the shop           | `z`              | `m`                |
+| Pick a power-up (hole filled)   | `1`-`4`          | `6`-`9`            |
+| Buy in the shop                 | `1`-`2`          | `6`-`7`            |
+| Move the selection              | `w` / `s`        | `↑` / `↓` (or `i` / `k`) |
+| Confirm the selection           | `e` (or Space)   | Enter              |
+
+Global: `Esc` closes both shops, `q` quits. Each panel shows its side's keys in its bottom row, and the footer shows the shop keys.
 
 Debug speed: `+`/`-` (or `]`/`[`) step the sim speed through ×0.5 … ×32, `0` resets to ×1. The current multiplier shows in the footer.
 
 Power-ups: rock hit speed, strength (fewer hits per stone, then more stones per break), legs (walk speed), carry capacity.
+When the hole is full, each side picks its own power-up in its own panel (green `1`-`4`, blue `6`-`9`). A side that has picked waits for the other; the next hole appears once both have picked.
+The side that placed more stones in the filled hole wins it and gets a bonus of half the hole's capacity in coins; a draw pays no bonus.
 Each filled hole is followed by a bigger one (alternately wider and deeper).
 
-Coins: every stone that lands in the hole earns 1 coin, shown as `Coins Nc` in the stats row.
-Shop (`b`, sim keeps running; `1`-`2` or ↑/↓ + Enter to buy, `b`/Esc to close):
-- Build a house: 25c, ×1.5 each. Each house lets you have one more guy. Purchases go to the side whose guys earned the coins (the left side for now); houses sit on a background hill behind it.
-- Buy a guy: 50c, ×2 each. Needs a free house (the first guy needs none).
+Coins: each side earns its own coins, 1 per stone that side lands in the hole, shown in its stats row.
+Shops (the sim keeps running; `z` opens green's, `m` opens blue's, both can be open at once, each over its own half of the screen):
+- Build a house: 25c, ×1.5 each per side. Each house lets that side have one more guy; houses sit on a background hill behind the side.
+- Buy a guy: 50c, ×2 each per side. Needs a free house on that side (the first guy needs none).
+
+Purchases are paid from and go to the side whose shop they were bought in.
+
+Colours: everything a side owns is drawn in its colour. The left rock, its stones and its guys are green; the right ones are blue. Stones in the hole keep their thrower's colour, so the hole fills with a green/blue mix. 256 colours are recommended; with 8 colours the sides fall back to green and blue/cyan.
+
+HUD: the top row shows the hole's progress as a bar split green/blue by how many stones each side has placed in it, with each side's count. Below it, each side's stats (coins, guys/cap, hit speed, strength, legs, carry) sit in its own half in its colour, shortened on narrow screens. Under the box, each side's status shows what its first guy is doing.
 
 Layout: the hole is centred and grows evenly both ways. A rock and stone pile sit on each side as mirror images.
-The two sides are isolated in this iteration: all guys work the left side (sharing its rock and pile), and the right rock and pile are idle.
