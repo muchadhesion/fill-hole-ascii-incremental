@@ -5,10 +5,12 @@ Fill the Hole - a tiny side-on terminal incremental.
 Two sides race to fill one hole. On each side of it guys break stones off a
 rock (green on the left, blue on the right), pile them up, carry them to the
 hole and throw them in. Every stone a side lands in the hole earns that side
-1 coin (c). When the hole is full, the side that placed more stones in it wins
-a coin bonus, each side picks its own power-up and a bigger hole appears. Each
-side spends its own coins in its own shop on houses (each lets it have one
-more guy) and extra guys. One player runs both sides for now.
+1 coin (c). When the hole is full, each side earns a diamond (◆), the side
+that placed more stones in it wins a coin bonus and one more diamond, and a
+bigger hole appears. Coins build up in real time: each side spends its own in
+its own shop on houses (each lets it have one more guy) and extra guys.
+Diamonds are the meta currency: each side spends them whenever it likes in its
+skills panel on power-ups. One player runs both sides for now.
 
 Run:        python3 game.py
 Headless:   python3 game.py --demo 3000     (simulate N ticks, print last frame)
@@ -16,11 +18,12 @@ Sprites:    python3 game.py --sprites       (print every guy frame, both facings
 Fast:       python3 game.py --speed 8       (start with the sim sped up, for testing)
 Keys:       green (left)                 blue (right)
             z      open/close its shop   m        open/close its shop
-            1-4    pick a power-up       6-9      pick a power-up
+            x      open/close skills     n        open/close skills
+            1-4    buy a skill           6-9      buy a skill
             1-2    buy in its shop       6-7      buy in its shop
             w / s  move the selection    ↑/↓ i/k  move the selection
             e      confirm (or space)    Enter    confirm
-            Esc closes both shops, q quits
+            Esc closes every panel, q quits
             + / - (or ] / [) change sim speed, 0 resets to 1x (debug)
 """
 
@@ -43,7 +46,7 @@ PILE_ROWS = 4               # guys stop mining at about this average pile height
 
 # Side colour themes, (256-colour, 8-colour fallback). Everything a side owns
 # is drawn in its theme: the rock, its stones (pile, flying, carried and in
-# the hole), its guys and its shop / power-up panels.
+# the hole), its guys and its shop / skills panels.
 SIDE_THEMES = [
     {"name": "Green", "rock": (65, "GREEN"), "stone": (114, "GREEN"), "guy": (46, "GREEN")},
     {"name": "Blue", "rock": (67, "BLUE"), "stone": (110, "CYAN"), "guy": (45, "CYAN")},
@@ -65,16 +68,16 @@ def _keys(*items):
 
 # Per-side controls. One player drives both sides for now; each side's keys
 # are kept apart (and away from the global q / Esc / speed keys) so the sides
-# can later go to different players. `pick` keys choose a row directly (power-up
-# menu: all four, shop: the first two). `label` is what the on-screen hints show.
+# can later go to different players. `pick` keys choose a row directly (skills
+# panel: all four, shop: the first two). `label` is what the on-screen hints show.
 KEYMAPS = [
-    {"shop": _keys("zZ"), "up": _keys("wW"), "down": _keys("sS"),
+    {"shop": _keys("zZ"), "skills": _keys("xX"), "up": _keys("wW"), "down": _keys("sS"),
      "confirm": _keys("eE "), "pick": [ord(c) for c in "1234"],
-     "label": {"shop": "z", "move": "w/s", "confirm": "e"}},
-    {"shop": _keys("mM"), "up": _keys("iI", curses.KEY_UP),
+     "label": {"shop": "z", "skills": "x", "move": "w/s", "confirm": "e"}},
+    {"shop": _keys("mM"), "skills": _keys("nN"), "up": _keys("iI", curses.KEY_UP),
      "down": _keys("kK", curses.KEY_DOWN),
      "confirm": _keys(curses.KEY_ENTER, 10, 13), "pick": [ord(c) for c in "6789"],
-     "label": {"shop": "m", "move": "↑/↓", "confirm": "Enter"}},
+     "label": {"shop": "m", "skills": "n", "move": "↑/↓", "confirm": "Enter"}},
 ]
 KEY_ESC = 27
 
@@ -82,7 +85,7 @@ KEY_ESC = 27
 def key_action(keymap, key):
     """(action, row) for `key` in one side's keymap, or None if it isn't one
     of that side's keys. Row is set only for "pick"."""
-    for act in ("shop", "up", "down", "confirm"):
+    for act in ("shop", "skills", "up", "down", "confirm"):
         if key in keymap[act]:
             return act, None
     if key in keymap["pick"]:
@@ -312,13 +315,15 @@ class Guy:
 
 
 UPGRADES = ["speed", "strength", "legs", "carry"]
+DIAMONDS_PER_HOLE = 1       # each side, for every filled hole
+DIAMONDS_WIN_BONUS = 1      # extra for the side that placed more stones in it
 SHOP_ITEMS = ["house", "guy"]
 
 
 class Side:
     """One competing side of the hole: a rock, the spot its guys mine from,
     the pile the broken stones land in, and everything the side owns: its
-    skills (power-ups), coins, houses, guys and its shop / menu state.
+    skills (power-ups), coins, diamonds, houses, guys and its shop / skills panels.
     `out` points away from the hole: -1 is the left side, +1 the right."""
 
     ROCK_W = len(ROCK_TEMPLATE[0])
@@ -343,7 +348,7 @@ class Side:
         # rock stones land in the pile columns nearest the rock
         self.near_cols = sorted(pile.cols, key=lambda c: abs(c - self.rock_inner))[:7]
 
-        # skills (raised by power-ups)
+        # skills (raised by power-ups bought with diamonds)
         self.hit_speed = 0.25       # hits per tick
         self.hits_per_stone = 3
         self.stones_per_break = 1
@@ -353,16 +358,17 @@ class Side:
 
         # economy
         self.coins = 0              # 1 per stone this side lands in the hole
+        self.diamonds = 0           # meta currency: earned per filled hole, buys skills
         self.houses = 0             # each lets the side have one more guy
         self.guys = []
         self.placed_total = 0       # stones this side has landed in any hole
         self.placed_hole = 0        # ... in the current hole
 
-        # UI: this side's shop and power-up menu
+        # UI: this side's shop and skills panels (at most one open at a time)
         self.shop_open = False
         self.shop_sel = 0
-        self.menu_sel = 0
-        self.picked = None          # power-up chosen for the hole just filled
+        self.skills_open = False
+        self.skills_sel = 0
 
     def throw_x(self, hole):
         """Guy's body column when throwing into `hole` from this side."""
@@ -395,6 +401,14 @@ class Side:
             ("legs", "Legs", f"{legs:.1f}→{legs + 0.5 * FPS:.1f}/s"),
             ("carry", "Carry", f"{self.carry}→{self.carry + 1} stones"),
         ]
+
+    def skill_maxed(self, key):
+        """True if skill `key` can't go any higher (hit speed is capped)."""
+        return key == "speed" and self.hit_speed >= 2.0
+
+    def skill_cost(self, key):
+        """Diamonds the next level of skill `key` costs: its level + 1."""
+        return self.levels[key] + 1
 
     def apply_upgrade(self, key):
         self.levels[key] += 1
@@ -478,7 +492,7 @@ class Game:
         self.holes_filled = 0
         self.hole_w, self.hole_d = 3, 2
         self.new_hole()
-        self.result = None          # (winner side or None for a draw, bonus)
+        self.result = None          # (winner or None for a draw, coin bonus, {side idx: ◆})
 
         self.stones = []
         self.particles = []
@@ -488,7 +502,7 @@ class Game:
             for _ in range(3)
         ]
 
-        self.phase = "play"         # play -> celebrate -> menu -> play
+        self.phase = "play"         # play -> celebrate -> play
         self.timer = 0
 
         for side in self.sides:     # each side starts with one guy
@@ -543,7 +557,7 @@ class Game:
                 x, y, self.rng.uniform(-spread, spread), self.rng.uniform(-0.8, -0.1),
                 self.rng.randint(2, 4), self.rng.choice(BRAILLE_DUST), color))
 
-    # ---------------- holes and power-ups -------------------------------
+    # ---------------- holes and diamonds --------------------------------
     def finish_hole(self):
         """The hole is full: the side that placed more stones in it wins a
         bonus of half its capacity in coins (none on a draw)."""
@@ -553,21 +567,20 @@ class Game:
         bonus = self.hole.capacity() // 2 if winner else 0
         if winner:
             winner.coins += bonus
-        self.result = (winner, bonus)
+        gems = {}
+        for side in self.sides:
+            gems[side.idx] = DIAMONDS_PER_HOLE + (DIAMONDS_WIN_BONUS if side is winner else 0)
+            side.diamonds += gems[side.idx]
+            for _ in range(gems[side.idx]):
+                self.particles.append(Particle(
+                    self.rng.uniform(self.hole.x0, self.hole.x1 + 1), self.ground_y - 1,
+                    side.out * self.rng.uniform(0.2, 0.5), self.rng.uniform(-1.0, -0.6),
+                    self.rng.randint(6, 9), "◆", side.guy_color, gravity=0.05))
+        self.result = (winner, bonus, gems)
         self.phase = "celebrate"
         self.timer = 3 * FPS
         for g in self.guys:
             g.state = "cheer"
-
-    def pick_upgrade(self, side, key):
-        """`side` takes power-up `key`; the next hole comes once every side
-        has picked."""
-        if self.phase != "menu" or side.picked:
-            return
-        side.apply_upgrade(key)
-        side.picked = key
-        if all(s.picked for s in self.sides):
-            self.next_hole()
 
     def next_hole(self):
         """Next hole is bigger: alternately wider / deeper."""
@@ -582,7 +595,6 @@ class Game:
         self.new_hole()
         for side in self.sides:
             side.placed_hole = 0
-            side.picked = None
         for g in self.guys:
             g.state = "rest"
         self.phase = "play"
@@ -599,6 +611,16 @@ class Game:
             side.houses += 1
         else:
             self.add_guy(side)
+        return True
+
+    def buy_skill(self, side, key):
+        """Spend `side`'s diamonds on the next level of skill `key`. Returns
+        True if it was bought."""
+        cost = side.skill_cost(key)
+        if side.diamonds < cost or side.skill_maxed(key):
+            return False
+        side.diamonds -= cost
+        side.apply_upgrade(key)
         return True
 
     # ---------------- simulation ----------------------------------------
@@ -626,11 +648,7 @@ class Game:
                     self.rng.choice(BRAILLE_SPARK), C_SPARK, gravity=0.05))
             self.timer -= 1
             if self.timer <= 0:
-                self.phase = "menu"
-                for side in self.sides:
-                    side.menu_sel = 0
-                    side.picked = None
-                    side.shop_open = False      # the power-up menu takes over
+                self.next_hole()
 
     def update_clouds(self):
         for c in self.clouds:
@@ -825,7 +843,7 @@ class Game:
         holds it."""
         if key == KEY_ESC:
             for side in self.sides:
-                side.shop_open = False
+                side.shop_open = side.skills_open = False
             return
         for side in self.sides:
             action = key_action(side.keys, key)
@@ -834,34 +852,33 @@ class Game:
                 return
 
     def handle_side_key(self, side, action, row=None):
-        if self.phase == "menu":
-            if side.picked:
-                return
-            n = len(UPGRADES)
-            if action == "pick" and row < n:
-                self.pick_upgrade(side, UPGRADES[row])
-            elif action == "up":
-                side.menu_sel = (side.menu_sel - 1) % n
-            elif action == "down":
-                side.menu_sel = (side.menu_sel + 1) % n
-            elif action == "confirm":
-                self.pick_upgrade(side, UPGRADES[side.menu_sel])
-            return
+        """A side's key: open / close its shop or skills panel (one at a time;
+        the sim never stops), or move / buy in whichever is open."""
         if action == "shop":
             side.shop_open = not side.shop_open
+            side.skills_open = False
             return
-        if not side.shop_open:
+        if action == "skills":
+            side.skills_open = not side.skills_open
+            side.shop_open = False
             return
-        n = len(SHOP_ITEMS)
+        if side.skills_open:
+            items, sel_attr, buy = UPGRADES, "skills_sel", self.buy_skill
+        elif side.shop_open:
+            items, sel_attr, buy = SHOP_ITEMS, "shop_sel", self.buy
+        else:
+            return
+        n = len(items)
+        sel = getattr(side, sel_attr)
         if action == "pick" and row < n:
-            side.shop_sel = row
-            self.buy(side, SHOP_ITEMS[row])
+            setattr(side, sel_attr, row)
+            buy(side, items[row])
         elif action == "up":
-            side.shop_sel = (side.shop_sel - 1) % n
+            setattr(side, sel_attr, (sel - 1) % n)
         elif action == "down":
-            side.shop_sel = (side.shop_sel + 1) % n
+            setattr(side, sel_attr, (sel + 1) % n)
         elif action == "confirm":
-            self.buy(side, SHOP_ITEMS[side.shop_sel])
+            buy(side, items[sel])
 
     # ---------------- rendering -----------------------------------------
     def render(self):
@@ -932,24 +949,35 @@ class Game:
         self.render_header(b)
         self.render_footer(b)
         for side in self.sides:
-            if self.phase == "menu":
-                self.render_menu(b, side)
+            if side.skills_open:
+                self.render_skills(b, side)
             elif side.shop_open:
                 self.render_shop(b, side)
         return b
 
     def render_footer(self, b):
+        """Key hints, tick count and sim speed: the longest variant that fits."""
         y = self.H - 1
-        keys = " [q] quit  " + "  ".join(
-            f"[{s.keys['label']['shop']}] {s.name.lower()} shop" for s in self.sides) + " "
+        lab = [s.keys["label"] for s in self.sides]
+        keys_variants = [
+            " [q] quit  " + "  ".join(
+                f"[{l['shop']}] {s.name.lower()} shop  [{l['skills']}] skills"
+                for s, l in zip(self.sides, lab)) + " ",
+            " [q] quit  shop " + "/".join(f"[{l['shop']}]" for l in lab)
+            + "  skills " + "/".join(f"[{l['skills']}]" for l in lab) + " ",
+        ]
+        speed = "[+/-] speed" if self.speed == 1 else f"×{self.speed:g} [+/-/0]"
+        foots = [f"tick {self.tick_count} · {FPS} FPS · ", ""]
+        keys, foot = next(((k, f) for f in foots for k in keys_variants
+                           if 2 + len(k) + len(f) + len(speed) <= self.W),
+                          (keys_variants[-1], ""))
         b.text(1, y, keys, C_DIM)
         fx = 2 + len(keys)
-        foot = f"tick {self.tick_count} · {FPS} FPS · "
         b.text(fx, y, foot, C_DIM)
         if self.speed == 1:
-            b.text(fx + len(foot), y, "[+/-] speed", C_DIM)
+            b.text(fx + len(foot), y, speed, C_DIM)
         else:
-            b.text(fx + len(foot), y, f"×{self.speed:g} [+/-/0]", C_SPARK, bold=True)
+            b.text(fx + len(foot), y, speed, C_SPARK, bold=True)
 
     def render_houses(self, b, side):
         """A low background hill behind `side`, from the screen edge to the
@@ -1016,14 +1044,16 @@ class Game:
             strength, short = f"{s.hits_per_stone} hits/stone", f"{s.hits_per_stone}h"
         else:
             strength, short = f"{s.stones_per_break}/break", f"{s.stones_per_break}/b"
+        d = s.diamonds
         variants = [
-            f"Coins {s.coins}c │ Guys {n}/{cap} │ Hit {hit:.2f}/s │ Str {strength} │ "
+            f"Coins {s.coins}c │ {d}◆ │ Guys {n}/{cap} │ Hit {hit:.2f}/s │ Str {strength} │ "
             f"Legs {legs:.1f}/s │ Carry {s.carry}",
-            f"{s.coins}c │ Guys {n}/{cap} │ Hit {hit:.2f} │ Str {short} │ "
+            f"{s.coins}c │ {d}◆ │ Guys {n}/{cap} │ Hit {hit:.2f} │ Str {short} │ "
             f"Legs {legs:.1f} │ Carry {s.carry}",
-            f"{s.coins}c Guys {n}/{cap} Hit {hit:.2f} Str {short} "
+            f"{s.coins}c {d}◆ Guys {n}/{cap} Hit {hit:.2f} Str {short} "
             f"Legs {legs:.1f} Carry {s.carry}",
-            f"{s.coins}c G{n}/{cap} H{hit:.2f} S{short} L{legs:.1f} C{s.carry}",
+            f"{s.coins}c {d}◆ G{n}/{cap} H{hit:.2f} S{short} L{legs:.1f} C{s.carry}",
+            f"{s.coins}c {d}◆ G{n}/{cap}",
         ]
         return next((v for v in variants if len(v) <= width), variants[-1][:width])
 
@@ -1072,10 +1102,10 @@ class Game:
             x = 2 if side.out < 0 else W - 2 - len(text)
             b.text(x, 2, text, side.guy_color)
 
-        # row 4: what each side is up to
+        # row 4: what each side is up to, or how it did in the hole just filled
         for side in self.sides:
-            if self.phase == "menu":
-                status = "waiting for the other side" if side.picked else "choose a power-up!"
+            if self.phase == "celebrate":
+                status = self.result_text(side)
             else:
                 status = STATUS_TEXT.get(side.guys[0].state, "")
             if side.out < 0:
@@ -1085,6 +1115,17 @@ class Game:
                 text = f"{side.name}: {status} ◂"[-half:]
                 x = W - 1 - len(text)
             b.text(x, 4, text, side.guy_color)
+
+    def result_text(self, side):
+        """How `side` did in the hole just filled, and what it earned."""
+        winner, bonus, gems = self.result
+        mine, theirs = side.placed_hole, self.other(side).placed_hole
+        got = f"+{gems[side.idx]}◆"
+        if winner is None:
+            return f"draw {mine}–{theirs} {got}"
+        if winner is side:
+            return f"won {mine}–{theirs}! +{bonus}c {got}"
+        return f"lost {mine}–{theirs} {got}"
 
     def panel(self, b, side, h, title):
         """Clear and frame a panel in `side`'s half of the screen, in its
@@ -1106,34 +1147,38 @@ class Game:
         b.text(x0 + (w - len(title)) // 2, y0, title, col, bold=True)
         return x0, y0, w
 
-    def render_menu(self, b, side):
-        """`side`'s power-up panel, with the hole's result and its own keys."""
+    def render_skills(self, b, side):
+        """`side`'s skills panel: diamonds buy the next level of a skill."""
         opts = side.upgrade_options()
         h = len(opts) + 6
-        x0, y0, w = self.panel(b, side, h,
-                               f" {side.name.upper()} · HOLE #{self.holes_filled + 1} FILLED ")
-        winner, bonus = self.result
-        mine, theirs = side.placed_hole, self.other(side).placed_hole
-        if winner is None:
-            res, col = f"Draw {mine}–{theirs}, no bonus", C_DEFAULT
-        elif winner is side:
-            res, col = f"You won {mine}–{theirs}! +{bonus}c", C_SPARK
-        else:
-            res, col = f"{winner.name} won {theirs}–{mine}", C_WARN
-        b.text(x0 + 2, y0 + 1, res[: w - 4], col, bold=True)
+        x0, y0, w = self.panel(b, side, h, f" {side.name.upper()} SKILLS · {side.diamonds}◆ ")
+        b.text(x0 + 2, y0 + 1, "Spend your diamonds:", C_DEFAULT)
         b.text(x0 + 1, y0 + 2, "─" * (w - 2), side.guy_color)
         km = side.keys
         for i, (key, name, change) in enumerate(opts):
-            sel = side.picked == key if side.picked else i == side.menu_sel
-            line = f" {'▶' if sel else ' '}[{chr(km['pick'][i])}] {name:<9} {change}"
-            line = line[: w - 2].ljust(w - 2)
-            color = side.hilite_color if sel else (C_DIM if side.picked else C_DEFAULT)
-            b.text(x0 + 1, y0 + 3 + i, line, color, bold=sel)
-        if side.picked:
-            hint = "waiting for the other side…"
-        else:
-            lab = km["label"]
-            hint = f"{pick_hint(km, len(opts))} or {lab['move']} + {lab['confirm']}"
+            sel = i == side.skills_sel
+            cost = side.skill_cost(key)
+            maxed = side.skill_maxed(key)
+            ok = side.diamonds >= cost and not maxed
+            y = y0 + 3 + i
+            head = f"{'▶' if sel else ' '}[{chr(km['pick'][i])}] {name:<9} "
+            price = "max" if maxed else f"{cost:>2}◆"
+            price = price.rjust(3)
+            if sel:     # whole row highlighted
+                line = f"{head}{price} {change}"[: w - 2].ljust(w - 2)
+                b.text(x0 + 1, y, line, side.hilite_color, bold=True)
+                continue
+            parts = [(head, C_DEFAULT, ok),
+                     (price, C_SPARK if ok else C_WARN, True),
+                     (" " + change, C_UI if ok else C_DIM, False)]
+            x = x0 + 1
+            for text, color, bold in parts:
+                text = text[: max(0, x0 + w - 1 - x)]
+                b.text(x, y, text, color, bold=bold)
+                x += len(text)
+        lab = km["label"]
+        hint = (f"{pick_hint(km, len(opts))} or {lab['move']} + {lab['confirm']}"
+                f" · {lab['skills']} close")
         b.text(x0 + 2, y0 + h - 2, hint[: w - 4], C_UI)
 
     def render_shop(self, b, side):
@@ -1319,17 +1364,23 @@ def show_sprites():
 
 
 def demo(ticks):
-    """Headless run: simulate, auto-pick each side's power-ups (in a different
-    order per side) and shop buys, print the final frame."""
+    """Headless run: simulate with each side auto-buying skills with its
+    diamonds (cheapest first, ties in a different order per side) and shop
+    items with its coins, then print the final frame."""
     game = Game(*fit_16_9(MAX_W, 24), seed=1)
     orders = [UPGRADES, UPGRADES[::-1]]
     spent = [0] * len(game.sides)
+    spent_d = [0] * len(game.sides)
     for _ in range(ticks):
         game.tick()
-        if game.phase == "menu":
-            n = game.holes_filled
-            for side, order in zip(game.sides, orders):
-                game.pick_upgrade(side, order[n % len(order)])
+        for side, order in zip(game.sides, orders):
+            while True:
+                opts = [k for k in order if not side.skill_maxed(k)]
+                key = min(opts, key=lambda k: (side.skill_cost(k), order.index(k)))
+                cost = side.skill_cost(key)
+                if not game.buy_skill(side, key):
+                    break
+                spent_d[side.idx] += cost
         # each side buys greedily: a guy when there's room, otherwise a house
         for side in game.sides:
             for key in SHOP_ITEMS[::-1]:
@@ -1341,7 +1392,8 @@ def demo(ticks):
     print(f"\nholes filled: {game.holes_filled}  stones placed: {game.total_stones}")
     for side in game.sides:
         print(f"{side.name:<6} placed {side.placed_total}  coins {side.coins}c "
-              f"(spent {spent[side.idx]}c)  houses {side.houses}  guys {len(side.guys)}  "
+              f"(spent {spent[side.idx]}c)  diamonds {side.diamonds}◆ "
+              f"(spent {spent_d[side.idx]}◆)  houses {side.houses}  guys {len(side.guys)}  "
               f"levels {side.levels}")
 
 
