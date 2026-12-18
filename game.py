@@ -42,7 +42,7 @@ PILE_ROWS = 4               # guys stop mining at about this average pile height
 
 # colour slots
 (C_DEFAULT, C_DIRT, C_DUST, C_UI, C_TITLE, C_GRASS, C_CLOUD, C_SPARK, C_DIM,
- C_WARN) = range(10)
+ C_HINT, C_WARN) = range(11)
 
 # Side colour themes, (256-colour, 8-colour fallback). Everything a side owns
 # is drawn in its theme: the rock, its stones (pile, flying, carried and in
@@ -961,7 +961,7 @@ class Game:
         lab = [s.keys["label"] for s in self.sides]
         keys_variants = [
             " [q] quit  " + "  ".join(
-                f"[{l['shop']}] {s.name.lower()} shop  [{l['skills']}] skills"
+                f"[{l['shop']}] {s.name.lower()} shop  [{l['skills']}] {s.name.lower()} skills"
                 for s, l in zip(self.sides, lab)) + " ",
             " [q] quit  shop " + "/".join(f"[{l['shop']}]" for l in lab)
             + "  skills " + "/".join(f"[{l['skills']}]" for l in lab) + " ",
@@ -971,13 +971,24 @@ class Game:
         keys, foot = next(((k, f) for f in foots for k in keys_variants
                            if 2 + len(k) + len(f) + len(speed) <= self.W),
                           (keys_variants[-1], ""))
-        b.text(1, y, keys, C_DIM)
+        self.hint_text(b, 1, y, keys)
         fx = 2 + len(keys)
-        b.text(fx, y, foot, C_DIM)
+        b.text(fx, y, foot, C_HINT)
         if self.speed == 1:
-            b.text(fx + len(foot), y, speed, C_DIM)
+            self.hint_text(b, fx + len(foot), y, speed)
         else:
             b.text(fx + len(foot), y, speed, C_SPARK, bold=True)
+
+    @staticmethod
+    def hint_text(b, x, y, s):
+        """Footer hint text, with each [key] label drawn bold so it stands out."""
+        bold = False
+        for i, ch in enumerate(s):
+            if ch == "[":
+                bold = True
+            b.put(x + i, y, ch, C_HINT, bold)
+            if ch == "]":
+                bold = False
 
     def render_houses(self, b, side):
         """A low background hill behind `side`, from the screen edge to the
@@ -1254,6 +1265,7 @@ def init_colors():
         C_CLOUD:  (255 if rich else curses.COLOR_WHITE, bg),
         C_SPARK:  (220 if rich else curses.COLOR_YELLOW, bg),
         C_DIM:    (240 if rich else curses.COLOR_WHITE, bg),
+        C_HINT:   (250 if rich else curses.COLOR_WHITE, bg),
         C_WARN:   (203 if rich else curses.COLOR_RED, bg),
     }
     pick = lambda c: c[0] if rich else getattr(curses, "COLOR_" + c[1])
