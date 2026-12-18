@@ -1277,11 +1277,35 @@ def init_colors():
     for pair, (fg, bgc) in spec.items():
         curses.init_pair(pair, fg, bgc)
 
+    # Work around old ncurses (macOS's system one, 6.0) on terminals whose
+    # terminfo has `rep` (repeat a character): it compresses a run of
+    # identical cells as <char> ESC[<n>b but sends only the char's low byte,
+    # so a rail of '═' (U+2550) shows as 'P'. Every pair gets a look-alike
+    # alias, and draw() uses it to break up runs of non-ASCII cells so
+    # ncurses never sees one long enough to repeat.
+    global PAIR_ALIAS
+    PAIR_ALIAS = 0
+    if curses.tigetstr("rep") and curses.COLOR_PAIRS >= 2 * N_PAIRS:
+        spec[C_DEFAULT] = (-1 if bg == -1 else curses.COLOR_WHITE, bg)
+        for pair, (fg, bgc) in spec.items():
+            curses.init_pair(pair + N_PAIRS, fg, bgc)
+        PAIR_ALIAS = N_PAIRS
+
+
+N_PAIRS = C_HILITE_S[-1] + 1       # colour pairs the game uses (0 = default)
+PAIR_ALIAS = 0                     # offset of the look-alike pairs; 0 = off
+REP_RUN = 3                        # most identical non-ASCII cells in a row
+
 
 def draw(stdscr, buf):
     for y, row in enumerate(buf.cells):
-        for x, (ch, color, bold) in enumerate(row):
-            attr = curses.color_pair(color)
+        prev, run = None, 0
+        for x, cell in enumerate(row):
+            ch, color, bold = cell
+            run = run + 1 if cell == prev and not ch.isascii() else 0
+            prev = cell
+            pair = color + PAIR_ALIAS if PAIR_ALIAS and run % (REP_RUN + 1) == REP_RUN else color
+            attr = curses.color_pair(pair)
             if bold:
                 attr |= curses.A_BOLD
             if color == C_DIM:
