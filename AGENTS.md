@@ -16,8 +16,11 @@
   in your summary, so nothing is left only in the chat.
 - Clearing the board: once an iteration's work and tickets are committed,
   `scripts/tk-clear-closed` permanently deletes every closed ticket so
-  `tk board` starts the next iteration empty. Git history is the archive:
-  it refuses tickets with uncommitted changes (`--allow-uncommitted` overrides),
-  and removes links from open tickets to the deleted ones. Use `--dry-run` to
-  preview and `-y` to skip the prompt. Only run it when the user asks;
-  file the follow-up tickets above first, so they survive the clear.
+  `tk board` starts the next iteration empty. `scripts/tk-clear-closed <id>...`
+  clears only those tickets and the closed tickets they depend on, recursively
+  (pass a finished epic to clear it and its tasks; open ones are kept).
+  Git history is the archive: it refuses tickets with uncommitted changes
+  (`--allow-uncommitted` overrides), and removes links from tickets that stay
+  to the deleted ones. Use `--dry-run` to preview and `-y` to skip the prompt.
+  Only run it when the user asks; file the follow-up tickets above first,
+  so they survive the clear.

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# tk-clear-closed: permanently delete every closed (and tombstoned) tk ticket so
+# tk-clear-closed: permanently delete closed (and tombstoned) tk tickets so
 # `tk board` starts the next iteration with an empty Done column.
+#
+# With no IDs it clears every closed ticket. With IDs it clears each given
+# ticket plus every closed ticket it depends on, recursively (e.g. a finished
+# epic and its tasks). Open tickets found on the way are kept.
 #
 # `tk delete` without --force only marks a ticket as a tombstone, and the board
 # still shows it, so this script deletes for good. Git history is the archive:
 # a closed ticket whose file has uncommitted changes is refused unless
 # --allow-uncommitted is given.
 #
-# A ticket that stays but lists a deleted ticket in its deps has that link
+# Any ticket that stays (closed or not) but lists a deleted ticket in its deps has that link
 # removed first (`tk dep remove`). The blocker is closed, so it no longer
 # blocks anything, and this keeps `tk validate` clean.
 
@@ -15,9 +19,15 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/tk-clear-closed [--dry-run] [-y|--yes] [--allow-uncommitted]
+Usage: scripts/tk-clear-closed [--dry-run] [-y|--yes] [--allow-uncommitted] [ID...]
 
-Permanently deletes all closed and tombstoned tickets in .tickets/.
+Permanently deletes closed and tombstoned tickets in .tickets/.
+
+  ID...                Clear only these tickets and every closed ticket they
+                       depend on, recursively (e.g. an epic and its tasks).
+                       Each ID must exist and be closed. Open tickets found
+                       among the deps are kept. Without IDs, all closed
+                       tickets are cleared.
 
   --dry-run            Show what would be deleted and unlinked; change nothing.
   -y, --yes            Do not ask for confirmation.
@@ -28,13 +38,16 @@ EOF
 }
 
 dry_run=0 yes=0 allow_uncommitted=0
+roots=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
     -y|--yes) yes=1 ;;
     --allow-uncommitted) allow_uncommitted=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "tk-clear-closed: unknown option: $1" >&2; usage >&2; exit 2 ;;
+    --) shift; while [[ $# -gt 0 ]]; do roots+=("$1"); shift; done; break ;;
+    -*) echo "tk-clear-closed: unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) roots+=("$1") ;;
   esac
   shift
 done
@@ -50,11 +63,40 @@ cd "$root"
 
 all_json=$(tk list --all -n 0 --json --strict)
 
-# Tickets to delete: closed or tombstone.
 # (bash 3.2 on macOS: no mapfile, and empty arrays need the ${a[@]+...} guard.)
-doomed=()
-while IFS= read -r id; do doomed+=("$id"); done \
-  < <(jq -r '.[] | select(.status=="closed" or .status=="tombstone") | .id' <<<"$all_json" | sort)
+doomed=() kept=()
+if [[ ${#roots[@]} -eq 0 ]]; then
+  # Tickets to delete: every closed or tombstoned ticket.
+  while IFS= read -r id; do doomed+=("$id"); done \
+    < <(jq -r '.[] | select(.status=="closed" or .status=="tombstone") | .id' <<<"$all_json" | sort)
+else
+  roots_json=$(printf '%s\n' "${roots[@]}" | jq -R . | jq -s 'unique')
+  # Each given ID must exist and be closed.
+  bad=$(jq -r --argjson r "$roots_json" '
+    (map({(.id): .status}) | add // {}) as $st
+    | $r[] | if $st[.] == null then "  \(.): no such ticket"
+             elif ($st[.] != "closed" and $st[.] != "tombstone") then "  \(.): status is \($st[.]), not closed"
+             else empty end' <<<"$all_json")
+  if [[ -n $bad ]]; then
+    echo "tk-clear-closed: can only clear closed tickets:" >&2
+    echo "$bad" >&2
+    exit 1
+  fi
+  # Walk deps recursively from the given IDs; split the tree into closed
+  # tickets (deleted) and the rest (kept). Unknown dep ids are ignored.
+  tree=$(jq -c --argjson r "$roots_json" '
+    (map({(.id): .}) | add) as $by
+    | {seen: $r, todo: $r}
+    | until(.todo == [];
+        ([.todo[] | ($by[.].deps // [])[] | select($by[.] != null)] | unique) as $next
+        | ($next - .seen) as $new
+        | {seen: (.seen + $new), todo: $new})
+    | .seen | map($by[.])
+    | {doomed: [.[] | select(.status=="closed" or .status=="tombstone") | .id] | sort,
+       kept:   [.[] | select(.status!="closed" and .status!="tombstone") | .id] | sort}' <<<"$all_json")
+  while IFS= read -r id; do doomed+=("$id"); done < <(jq -r '.doomed[]' <<<"$tree")
+  while IFS= read -r id; do kept+=("$id"); done < <(jq -r '.kept[]' <<<"$tree")
+fi
 
 if [[ ${#doomed[@]} -eq 0 ]]; then
   echo "No closed tickets. Board is already clear."
@@ -63,23 +105,32 @@ fi
 
 doomed_json=$(printf '%s\n' "${doomed[@]}" | jq -R . | jq -s .)
 
-# Links from tickets that stay to tickets being deleted: "blocked blocker" pairs.
+# Links from tickets that stay (any status) to tickets being deleted:
+# "blocked blocker" pairs.
 unlinks=()
 while IFS= read -r pair; do unlinks+=("$pair"); done < <(jq -r --argjson d "$doomed_json" '
-  .[] | select(.status!="closed" and .status!="tombstone") as $t
+  .[] | select(.id as $x | $d | index($x) | not) as $t
   | ($t.deps // [])[] | select(. as $x | $d | index($x)) | "\($t.id) \(.)"' <<<"$all_json")
 
-# Closed tickets whose file is untracked or has uncommitted changes.
+# Tickets whose file git does not hold exactly as it is on disk. Refuse when
+# unsure: the file must be tracked and match HEAD (so a missing, untracked or
+# gitignored file counts as uncommitted).
 uncommitted=()
 for id in "${doomed[@]}"; do
   f=".tickets/$id.md"
-  if [[ -n $(git status --porcelain -- "$f") ]]; then
+  if ! { [[ -f $f ]] && git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 \
+         && git diff --quiet HEAD -- "$f"; }; then
     uncommitted+=("$id")
   fi
 done
 
 echo "Tickets to delete permanently (${#doomed[@]}):"
 jq -r --argjson d "$doomed_json" '.[] | select(.id as $x | $d | index($x)) | "  \(.id)  [\(.type)] \(.title)"' <<<"$all_json"
+if [[ ${#kept[@]} -gt 0 ]]; then
+  echo "Kept, not closed (${#kept[@]}):"
+  jq -r --argjson k "$(printf '%s\n' "${kept[@]}" | jq -R . | jq -s .)" \
+    '.[] | select(.id as $x | $k | index($x)) | "  \(.id)  [\(.status)] \(.title)"' <<<"$all_json"
+fi
 if [[ ${#unlinks[@]} -gt 0 ]]; then
   echo "Dependency links to remove from tickets that stay (${#unlinks[@]}):"
   printf '  %s\n' "${unlinks[@]/ / no longer depends on }"
@@ -100,7 +151,8 @@ if [[ $dry_run -eq 1 ]]; then
 fi
 
 if [[ $yes -eq 0 ]]; then
-  read -r -p "Delete these ${#doomed[@]} tickets? [y/N] " answer
+  answer=
+  read -r -p "Delete these ${#doomed[@]} tickets? [y/N] " answer || true
   [[ $answer == [yY]* ]] || { echo "Aborted."; exit 1; }
 fi
 
@@ -109,6 +161,11 @@ for pair in ${unlinks[@]+"${unlinks[@]}"}; do
   read -r blocked blocker <<<"$pair"
   tk dep remove "$blocked" "$blocker" >/dev/null || { echo "failed: tk dep remove $blocked $blocker" >&2; failed=1; }
 done
+# Deleting a blocker whose link could not be removed would leave a dangling dep.
+if [[ $failed -ne 0 ]]; then
+  echo "tk-clear-closed: could not remove all dependency links; nothing was deleted." >&2
+  exit 1
+fi
 for id in "${doomed[@]}"; do
   tk delete -y --force "$id" >/dev/null || { echo "failed: tk delete --force $id" >&2; failed=1; }
 done

@@ -1,9 +1,10 @@
 ---
-status: open
+status: closed
 deps: []
 links: []
 type: task
 priority: 3
+close_reason: "wontfix"
 ---
 # tk-clear-closed depends on tk v0.0.1 behaviour and has no automated test
 
