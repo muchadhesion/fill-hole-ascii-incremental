@@ -1,9 +1,10 @@
 ---
-status: closed
+status: tombstone
 deps: []
 links: []
 type: task
 priority: 3
+closed_at: "2026-12-17T20:28:09Z"
 ---
 # Shop overlay hides the scene while the sim keeps running
 

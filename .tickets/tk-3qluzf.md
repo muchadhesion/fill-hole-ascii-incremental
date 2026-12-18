@@ -1,5 +1,5 @@
 ---
-status: closed
+status: tombstone
 deps: []
 links: []
 type: bug

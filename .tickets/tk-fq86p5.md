@@ -1,9 +1,10 @@
 ---
-status: closed
+status: tombstone
 deps: []
 links: []
 type: bug
 priority: 3
+closed_at: "2026-12-17T20:28:09Z"
 ---
 # Clouds show through the houses on the background hill
 

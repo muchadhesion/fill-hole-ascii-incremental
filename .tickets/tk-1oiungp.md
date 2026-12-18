@@ -1,5 +1,5 @@
 ---
-status: closed
+status: tombstone
 deps: [tk-zu54c1, tk-qcxefr]
 links: []
 type: task
