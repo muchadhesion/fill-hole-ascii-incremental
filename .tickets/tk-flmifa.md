@@ -1,5 +1,5 @@
 ---
-status: open
+status: deferred
 deps: []
 links: []
 type: bug
