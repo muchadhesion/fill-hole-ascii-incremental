@@ -16,8 +16,9 @@ From this folder:
 
     npm run dev         # serve at http://127.0.0.1:8000; reload the page to see changes
     npm run build       # write the finished page to dist/
-    npm run typecheck   # check types in src/ and test/
-    npm test            # run the tests in test/
+    npm run typecheck   # check types in src/ and the tests
+    npm test            # run every test, including the parity check (needs python3)
+    npm run test:parity # only the parity check
 
 # Code
 `src/` is a port of `terminal/game.py`, which stays the reference for correct behaviour. Nothing here but `main.ts` uses the browser.
@@ -28,7 +29,7 @@ From this folder:
 - `sprites.ts`, `theme.ts`, `keys.ts`: the art, colour slots and keymaps
 - `rng.ts`, `pymath.ts`: random helpers over a source passed to `Game`, and Python's rounding
 
-To keep both versions in step, a change to the simulation must draw random numbers and do its arithmetic in the same order in both.
+To keep both versions in step, a change to the simulation must draw random numbers and do its arithmetic in the same order in both. The parity check in `tests/parity/` plays the same script on both with the same random numbers for 3000 ticks, and fails at the first tick and cell that differ.
 
 # Screen
 The game draws a fixed grid of 128x36 character cells. At 1080p a cell is 14x28 pixels, so the grid is 1792x1008 and leaves a margin for TVs that crop the edges.

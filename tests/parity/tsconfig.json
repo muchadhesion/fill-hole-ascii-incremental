@@ -1,0 +1,7 @@
+{
+  "extends": "../../web/test/tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["../../web/node_modules/@types"]
+  },
+  "include": ["."]
+}

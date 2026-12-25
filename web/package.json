@@ -9,8 +9,9 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --serve",
-    "typecheck": "tsc -p . && tsc -p test",
-    "test": "node --test \"test/**/*.test.ts\""
+    "typecheck": "tsc -p . && tsc -p test && tsc -p ../tests/parity",
+    "test": "node --test \"test/**/*.test.ts\" \"../tests/parity/*.test.ts\"",
+    "test:parity": "node --test \"../tests/parity/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
