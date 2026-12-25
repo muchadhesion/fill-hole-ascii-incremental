@@ -1,9 +1,10 @@
 ---
-status: open
+status: closed
 deps: [tk-d7yrks]
 links: []
 type: task
 priority: 2
+closed_at: "2026-12-25T18:52:49Z"
 ---
 # Scaffold web/: TypeScript build, tests and dev page
 

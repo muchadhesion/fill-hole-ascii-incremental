@@ -11,6 +11,7 @@ This file describes how the game behaves on every platform. How each version is 
 
 # Platforms
 - [Terminal](terminal/README.md): the original version, and the reference for correct behaviour
+- [Web](web/README.md): the version for Samsung and LG TVs, in progress
 
 # presentation
 Single interactive scene in realtime, shown at 16:9

@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    // Chromium 76 has the ES2019 library; anything newer must fail here.
+    "target": "ES2019",
+    "lib": ["ES2019", "DOM"],
+    "types": [],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    // Node runs the tests by stripping types, so only erasable syntax works.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
