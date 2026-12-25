@@ -1,7 +1,8 @@
-// Draws the character grid on a canvas that fills the screen.
+// Draws the character grid on a canvas.
 import type { Buffer, Cell } from "./grid.ts";
 import { fitGrid, type Layout } from "./layout.ts";
 import { BACKGROUND, STYLES } from "./palette.ts";
+import type { ScreenSize } from "./platform.ts";
 import { glyphShapes } from "./shapes.ts";
 
 const FONT_ADVANCE = 0.6; // width of a JetBrains Mono character, in ems
@@ -11,7 +12,7 @@ export class CanvasRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fontFamily: string;
-  private layout: Layout;
+  private layout: Layout = fitGrid(0, 0);
   /** What is on screen now, row by row; empty to redraw everything. */
   private shown: Cell[] = [];
 
@@ -21,27 +22,21 @@ export class CanvasRenderer {
     this.canvas = canvas;
     this.ctx = ctx;
     this.fontFamily = fontFamily;
-    this.layout = this.resize();
   }
 
-  /** Match the canvas to the screen's real pixels. */
-  private resize(): Layout {
-    const w = Math.round(window.innerWidth * window.devicePixelRatio);
-    const h = Math.round(window.innerHeight * window.devicePixelRatio);
+  /** Set the canvas's size in real pixels. Does nothing if it is that already. */
+  setSize({ w, h }: ScreenSize): void {
+    if (this.canvas.width === w && this.canvas.height === h) return;
     this.canvas.width = w;
     this.canvas.height = h;
-    this.shown = [];
     this.ctx.fillStyle = BACKGROUND;
     this.ctx.fillRect(0, 0, w, h);
-    return fitGrid(w, h);
+    this.layout = fitGrid(w, h);
+    this.shown = [];
   }
 
   /** Show a frame, redrawing only the cells that changed. */
   draw(frame: Buffer): void {
-    if (this.canvas.width !== Math.round(window.innerWidth * window.devicePixelRatio)
-      || this.canvas.height !== Math.round(window.innerHeight * window.devicePixelRatio)) {
-      this.layout = this.resize();
-    }
     let i = 0;
     for (let y = 0; y < frame.h; y++) {
       for (let x = 0; x < frame.w; x++, i++) {
