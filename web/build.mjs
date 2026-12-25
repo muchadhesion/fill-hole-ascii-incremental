@@ -16,6 +16,7 @@ const options = {
   target: "chrome76",
   format: "iife",
   charset: "utf8",
+  loader: { ".woff2": "binary" }, // in the bundle, so it loads without a server
   minify: !serve,
   sourcemap: serve ? "inline" : false,
   logLevel: "info",
@@ -24,6 +25,7 @@ const options = {
 rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist");
 cpSync("src/index.html", "dist/index.html");
+cpSync("src/fonts/OFL.txt", "dist/OFL.txt"); // the font's licence must ship with it
 
 if (serve) {
   const ctx = await esbuild.context(options);

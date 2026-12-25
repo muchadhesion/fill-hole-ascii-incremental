@@ -1,9 +1,10 @@
 ---
-status: open
+status: closed
 deps: [tk-1uw9e9r]
 links: []
 type: task
 priority: 2
+closed_at: "2026-12-25T19:45:09Z"
 ---
 # Canvas renderer for the character grid
 

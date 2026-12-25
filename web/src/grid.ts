@@ -6,11 +6,6 @@ import { C_DEFAULT } from "./theme.ts";
 export const GRID_W = 128;
 export const GRID_H = 36;
 
-// Cell size in pixels on a 1920x1080 screen. The grid comes to 1792x1008,
-// which leaves a margin for TVs that crop the edges.
-export const CELL_W = 14;
-export const CELL_H = 28;
-
 export interface Cell {
   readonly ch: string;
   /** A colour slot from theme.ts. */

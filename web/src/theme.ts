@@ -20,4 +20,6 @@ export const C_STONE_S = [13, 14] as const;
 export const C_GUY_S = [15, 16] as const;
 export const C_HILITE_S = [17, 18] as const; // black on the side colour: selected row
 
+export const SLOT_COUNT = 19;
+
 export type SideIdx = 0 | 1;
