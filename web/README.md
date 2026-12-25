@@ -1,5 +1,5 @@
 # Fill the Hole: web version
-The TypeScript version of the game, for Samsung and LG TVs from 2021 or later. So far it only shows an empty grid. The rules and screen are described in the [root README](../README.MD).
+The TypeScript version of the game, for Samsung and LG TVs from 2021 or later. The simulation and its character grid are ported, but the page still only shows an empty grid. The rules and screen are described in the [root README](../README.MD).
 
 # Tech Stack
 - TypeScript, with no runtime libraries
@@ -18,6 +18,17 @@ From this folder:
     npm run build       # write the finished page to dist/
     npm run typecheck   # check types in src/ and test/
     npm test            # run the tests in test/
+
+# Code
+`src/` is a port of `terminal/game.py`, which stays the reference for correct behaviour. Nothing here but `main.ts` uses the browser.
+
+- `game.ts`: the simulation and what the keys do
+- `side.ts`, `stack.ts`: a side with its guys, skills and shop; a pile or hole of stones
+- `render.ts`: draws the game into a grid of glyph, colour slot and bold (`grid.ts`), which is all a front end needs
+- `sprites.ts`, `theme.ts`, `keys.ts`: the art, colour slots and keymaps
+- `rng.ts`, `pymath.ts`: random helpers over a source passed to `Game`, and Python's rounding
+
+To keep both versions in step, a change to the simulation must draw random numbers and do its arithmetic in the same order in both.
 
 # Screen
 The game draws a fixed grid of 128x36 character cells. At 1080p a cell is 14x28 pixels, so the grid is 1792x1008 and leaves a margin for TVs that crop the edges.

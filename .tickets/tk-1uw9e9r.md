@@ -1,9 +1,10 @@
 ---
-status: open
+status: closed
 deps: [tk-1bcpci3]
 links: []
 type: task
 priority: 2
+closed_at: "2026-12-25T19:04:21Z"
 ---
 # Port the simulation and grid rendering to TypeScript
 
