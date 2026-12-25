@@ -1,9 +1,10 @@
 ---
-status: open
+status: closed
 deps: []
 links: []
 type: task
 priority: 2
+closed_at: "2026-12-25T18:25:07Z"
 ---
 # Restructure into one repo for all platforms and split the README
 
