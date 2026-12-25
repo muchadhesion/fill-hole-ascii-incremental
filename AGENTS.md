@@ -7,14 +7,33 @@
   (tk has no parent flag, so the epic depends on its tasks.)
 - Then show `tk list` and `tk dep tree <epic>` and STOP. Do not change any code
   until the user has reviewed and approved the tickets.
-- While implementing: `tk start <id>` before a ticket, `tk resolve <id>` when done.
-- At the end of each iteration, file every known issue, limitation or
-  follow-up you are leaving behind (anything you would list as "worth noting"
-  in your summary) as its own `tk` ticket (type `bug` or `task`, usually
-  priority 3). Give each one overview, context (which ticket or epic it came
-  from), possible approaches and acceptance criteria. List the new ticket ids
-  in your summary, so nothing is left only in the chat.
-- Clearing the board: once an iteration's work and tickets are committed,
+
+# Implementation workflow
+Once the tickets are approved, work through them strictly one at a time, with
+one atomic commit per ticket:
+1. Start from a clean working tree (if it isn't, stop and ask). Pick an
+   unblocked ticket (`tk ready`) and run `tk start <id>`.
+2. Implement that ticket only. File unrelated problems as new tickets
+   instead of fixing them here.
+3. Verify it: run the relevant tests and build where they exist, and check each
+   acceptance criterion. If something fails or can't be checked (e.g. it needs
+   a real TV), leave the ticket open, don't commit, and stop and report.
+4. File every known issue, limitation or follow-up you are leaving behind as
+   its own `tk` ticket (type `bug` or `task`, usually priority 3), with an
+   overview, context (which ticket or epic it came from), possible approaches
+   and acceptance criteria.
+5. Run `tk resolve <id>`, then commit the code, the resolved ticket and any new
+   tickets together. Use a plain imperative subject that makes sense without
+   the ticket, and add a `Ticket: <id>` trailer. Do not push.
+6. Stop and report: what changed, how it was verified, the commit hash, new
+   ticket ids and the next ready ticket. Wait for the user's go-ahead before
+   starting it, unless they have approved several tickets in advance.
+
+Resolve an epic in the same commit as its last task. Commit approved planning
+tickets on their own before implementation starts.
+
+# Clearing the board
+- Once an epic's tickets are resolved and committed,
   `scripts/tk-clear-closed` permanently deletes every closed ticket so
   `tk board` starts the next iteration empty. `scripts/tk-clear-closed <id>...`
   clears only those tickets and the closed tickets they depend on, recursively
