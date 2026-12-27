@@ -52,7 +52,7 @@ Colours: everything a side owns is drawn in its colour. The left rock, its stone
 HUD: the top row shows the hole's progress as a bar split green/blue by how many stones each side has placed in it, with each side's count. Below it, each side's stats (coins, diamonds ◆, guys/cap, hit speed, strength, legs, carry) sit in its own half in its colour, shortened on narrow screens. Under the box, each side's status shows what its first guy is doing, or, while the guys cheer after a filled hole, how it did (won/lost/draw and the coins and ◆ it earned).
 
 # Planning
-Milestones and tasks are tracked with `tk` in `.tickets/`:
+Paused work, such as the TV version, is in [ROADMAP.md](ROADMAP.md). Current milestones and tasks are tracked with `tk` in `.tickets/`:
 
     tk list --all     # every ticket, including closed
     tk ready          # open work with no blockers

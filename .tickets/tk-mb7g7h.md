@@ -15,4 +15,5 @@ Approach:
 - Hints show remote buttons; speed controls are hidden unless a debug flag is set.
 - The parity check keeps running with the terminal hints.
 - Develop and test in the browser target (tk-16g13u5) with its remote simulator.
+Open question (decide before starting): on a desktop, the arrow keys and Enter currently work Blue's panels, as in the terminal, and also report a remote press. Should they act only as the TV remote instead? Suggested: yes. Blue would keep i/k to move and 6-9 to buy directly, but would have no confirm key of its own.
 Acceptance: the game is fully playable for both sides with only arrows, OK and Back; colour buttons and pointer clicks work; hints match the controls; the button table is in web/README.md.
